@@ -2,12 +2,13 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:rental_system/modals/rental.dart';
 import 'package:rental_system/modals/clients.dart';
 import 'package:rental_system/modals/rental_item.dart';
+import 'package:rental_system/theme/app_theme.dart';
 import 'package:rental_system/utils/snackbar.dart';
+import 'package:rental_system/widgets/ui.dart';
 
 class AddRentalScreen extends StatefulWidget {
   const AddRentalScreen({super.key});
@@ -80,57 +81,62 @@ class _AddRentalScreenState extends State<AddRentalScreen> {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       return Scaffold(
-        backgroundColor: Colors.grey[50],
-        body: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.error_outline, size: 64, color: Colors.red),
-              const SizedBox(height: 20),
-              Text('Authentication Required',
-                  style: Theme.of(context).textTheme.headlineSmall),
-              const SizedBox(height: 10),
-              const Text('Please sign in to manage rentals'),
-              const SizedBox(height: 20),
-              ElevatedButton.icon(
-                icon: const Icon(Icons.login),
-                label: const Text('Sign In'),
-                onPressed: () => Navigator.pushNamed(context, '/login'),
-                style: ElevatedButton.styleFrom(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                ),
-              ),
-            ],
+        body: EmptyState(
+          icon: Icons.lock_outline_rounded,
+          title: 'Authentication required',
+          message: 'Please sign in to manage rentals.',
+          action: FilledButton.icon(
+            icon: const Icon(Icons.login_rounded),
+            label: const Text('Sign in'),
+            onPressed: () => Navigator.pushNamed(context, '/login'),
           ),
         ),
       );
     }
 
     return Scaffold(
-      backgroundColor: Colors.grey[50],
       appBar: _buildAppBar(),
+      bottomNavigationBar: _buildSaveButton(),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16.0),
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
         child: Form(
           key: _formKey,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildSectionHeader('1. Select Client'),
-              _buildClientSearchField(user.uid),
-              const SizedBox(height: 8),
-              _buildClientList(user.uid),
-              const SizedBox(height: 24),
-              _buildSectionHeader('2. Select Rental Items'),
-              _buildItemSearchField(user.uid),
-              const SizedBox(height: 8),
-              _buildItemList(user.uid),
-              const SizedBox(height: 24),
-              _buildSectionHeader('3. Rental Period'),
-              _buildDatePickers(),
-              const SizedBox(height: 32),
-              _buildSaveButton(),
+              _StepCard(
+                step: 1,
+                title: 'Client',
+                done: _selectedClient != null,
+                summary: _selectedClient?.name,
+                children: [
+                  _buildClientSearchField(user.uid),
+                  const SizedBox(height: 10),
+                  _buildClientList(user.uid),
+                ],
+              ),
+              const SizedBox(height: 14),
+              _StepCard(
+                step: 2,
+                title: 'Items',
+                done: _selectedQuantities.isNotEmpty,
+                summary: _selectedQuantities.isEmpty
+                    ? null
+                    : '${_selectedQuantities.length} selected',
+                children: [
+                  _buildItemSearchField(user.uid),
+                  const SizedBox(height: 10),
+                  _buildItemList(user.uid),
+                ],
+              ),
+              const SizedBox(height: 14),
+              _StepCard(
+                step: 3,
+                title: 'Rental period',
+                done: true,
+                summary: _rentalDaysLabel,
+                children: [_buildDatePickers()],
+              ),
             ],
           ),
         ),
@@ -138,76 +144,40 @@ class _AddRentalScreenState extends State<AddRentalScreen> {
     );
   }
 
+  String get _rentalDaysLabel {
+    final d = _endDate.difference(_startDate).inDays.clamp(1, 100000);
+    return '$d day${d == 1 ? '' : 's'}';
+  }
+
   AppBar _buildAppBar() => AppBar(
-        title: const Text('New Rental',
-            style: TextStyle(fontWeight: FontWeight.bold)),
-        centerTitle: false,
-        elevation: 0,
-        backgroundColor: Colors.transparent,
-        foregroundColor: Colors.black,
-        systemOverlayStyle: SystemUiOverlayStyle.dark,
-      );
-
-  Widget _buildSectionHeader(String title) => Padding(
-        padding: const EdgeInsets.only(bottom: 8.0),
-        child: Text(
-          title,
-          style: const TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: Colors.blueGrey,
-          ),
+        title: const Text('New rental'),
+        leading: IconButton(
+          tooltip: 'Back',
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: () => Navigator.of(context).maybePop(),
         ),
       );
 
-  Widget _buildClientSearchField(String userId) => TextField(
+  Widget _buildClientSearchField(String userId) => AppSearchField(
         controller: _clientSearchController,
-        decoration: InputDecoration(
-          labelText: 'Search clients...',
-          prefixIcon: const Icon(Icons.search),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none,
-          ),
-          filled: true,
-          fillColor: Colors.grey[100],
-          suffixIcon: _clientSearchController.text.isNotEmpty
-              ? IconButton(
-                  icon: const Icon(Icons.clear),
-                  onPressed: () {
-                    setState(() {
-                      _clientSearchController.clear();
-                      _filterClients('', userId);
-                    });
-                  },
-                )
-              : null,
-        ),
+        hint: 'Search clients',
+        onClear: () {
+          setState(() {
+            _clientSearchController.clear();
+            _filterClients('', userId);
+          });
+        },
       );
 
-  Widget _buildItemSearchField(String userId) => TextField(
+  Widget _buildItemSearchField(String userId) => AppSearchField(
         controller: _itemSearchController,
-        decoration: InputDecoration(
-          labelText: 'Search items...',
-          prefixIcon: const Icon(Icons.search),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none,
-          ),
-          filled: true,
-          fillColor: Colors.grey[100],
-          suffixIcon: _itemSearchController.text.isNotEmpty
-              ? IconButton(
-                  icon: const Icon(Icons.clear),
-                  onPressed: () {
-                    setState(() {
-                      _itemSearchController.clear();
-                      _filterItems('', userId);
-                    });
-                  },
-                )
-              : null,
-        ),
+        hint: 'Search available items',
+        onClear: () {
+          setState(() {
+            _itemSearchController.clear();
+            _filterItems('', userId);
+          });
+        },
       );
 
   Future<void> _filterClients(String query, String userId) async {
@@ -253,61 +223,83 @@ class _AddRentalScreenState extends State<AddRentalScreen> {
     }
   }
 
-  Widget _buildClientList(String userId) => Container(
+  Widget _listShell({required Widget child}) => Container(
+        constraints: const BoxConstraints(maxHeight: 240),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          color: Colors.white,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.grey.withOpacity(0.1),
-              spreadRadius: 2,
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          border: Border.all(color: AppColors.line),
         ),
-        constraints: const BoxConstraints(maxHeight: 200),
+        clipBehavior: Clip.antiAlias,
+        child: child,
+      );
+
+  Widget _emptyList(String text) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: AppColors.textMuted),
+        ),
+      );
+
+  Widget _buildClientList(String userId) => _listShell(
         child: _filteredClients.isEmpty
-            ? const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(16.0),
-                  child: Text('No clients found'),
-                ),
-              )
-            : ListView.builder(
+            ? _emptyList('No clients found')
+            : ListView.separated(
                 shrinkWrap: true,
                 itemCount: _filteredClients.length,
+                separatorBuilder: (_, __) => const Divider(),
                 itemBuilder: (context, index) {
                   final client = _filteredClients[index];
-                  return InkWell(
-                    onTap: () => setState(() => _selectedClient = client),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        border: Border(
-                          bottom: index < _filteredClients.length - 1
-                              ? BorderSide(color: Colors.grey[200]!, width: 1)
-                              : BorderSide.none,
+                  final selected = _selectedClient?.id == client.id;
+                  return Material(
+                    color: selected ? AppColors.inkTint : Colors.transparent,
+                    child: InkWell(
+                      onTap: () => setState(() => _selectedClient = client),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        child: Row(
+                          children: [
+                            InitialsAvatar(name: client.name, size: 38),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    client.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700),
+                                  ),
+                                  Text(
+                                    client.phone.isNotEmpty
+                                        ? client.phone
+                                        : client.email,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: AppColors.textMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 150),
+                              child: selected
+                                  ? const Icon(Icons.check_circle_rounded,
+                                      key: ValueKey('on'),
+                                      color: AppColors.ink)
+                                  : const Icon(Icons.radio_button_unchecked,
+                                      key: ValueKey('off'),
+                                      color: AppColors.line),
+                            ),
+                          ],
                         ),
-                      ),
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: Colors.blue[50],
-                          child: Text(
-                            client.name.isNotEmpty
-                                ? client.name.substring(0, 1).toUpperCase()
-                                : '?',
-                            style: const TextStyle(color: Colors.blue),
-                          ),
-                        ),
-                        title: Text(
-                          client.name,
-                          style: const TextStyle(fontWeight: FontWeight.w500),
-                        ),
-                        subtitle: Text(client.email),
-                        trailing: _selectedClient?.id == client.id
-                            ? const Icon(Icons.check_circle,
-                                color: Colors.green)
-                            : null,
                       ),
                     ),
                   );
@@ -315,117 +307,87 @@ class _AddRentalScreenState extends State<AddRentalScreen> {
               ),
       );
 
-  Widget _buildItemList(String userId) => Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          color: Colors.white,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.grey.withOpacity(0.1),
-              spreadRadius: 2,
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        constraints: const BoxConstraints(maxHeight: 200),
+  Widget _buildItemList(String userId) => _listShell(
         child: _filteredItems.isEmpty
-            ? const Center(
-                child: Padding(
-                  padding: EdgeInsets.all(16.0),
-                  child: Text('No available items found'),
-                ),
-              )
-            : ListView.builder(
+            ? _emptyList('No available items found')
+            : ListView.separated(
                 shrinkWrap: true,
                 itemCount: _filteredItems.length,
+                separatorBuilder: (_, __) => const Divider(),
                 itemBuilder: (context, index) {
                   final item = _filteredItems[index];
                   final isSelected = _selectedQuantities[item.id] != null &&
                       _selectedQuantities[item.id]! > 0;
                   return Container(
-                    decoration: BoxDecoration(
-                      border: Border(
-                        bottom: index < _filteredItems.length - 1
-                            ? BorderSide(color: Colors.grey[200]!, width: 1)
-                            : BorderSide.none,
-                      ),
-                    ),
-                    child: ListTile(
-                      leading: Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: isSelected ? Colors.blue[50] : Colors.grey[50],
-                          borderRadius: BorderRadius.circular(8),
+                    color: isSelected ? AppColors.inkTint : null,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    child: Row(
+                      children: [
+                        ItemThumb(
+                          url: item.imageUrl,
+                          width: 44,
+                          height: 44,
+                          radius: AppRadius.sm,
+                          fallbackIcon: _getItemIcon(item.category),
                         ),
-                        child: item.imageUrl.isNotEmpty
-                            ? ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: Image.network(
-                                  item.imageUrl,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (context, error, stackTrace) =>
-                                      Icon(
-                                    _getItemIcon(item.category),
-                                    color:
-                                        isSelected ? Colors.blue : Colors.grey,
-                                  ),
-                                ),
-                              )
-                            : Icon(
-                                _getItemIcon(item.category),
-                                color: isSelected ? Colors.blue : Colors.grey,
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700),
                               ),
-                      ),
-                      title: Text(
-                        item.name,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w500,
-                          color: isSelected ? Colors.blue[800] : Colors.black,
-                        ),
-                      ),
-                      subtitle: Text(
-                        'Available: ${item.availableQuantity} | Price: \$${item.price}',
-                        style: TextStyle(
-                          color:
-                              isSelected ? Colors.blue[600] : Colors.grey[600],
-                        ),
-                      ),
-                      trailing: isSelected
-                          ? Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                QuantitySelector(
-                                  value: _selectedQuantities[item.id] ?? 1,
-                                  max: item.availableQuantity,
-                                  onChanged: (value) {
-                                    setState(() {
-                                      _selectedQuantities[item.id] = value;
-                                    });
-                                  },
+                              Text(
+                                '${item.availableQuantity} available · GHC ${item.price}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: AppColors.textMuted,
                                 ),
-                                IconButton(
-                                  icon: const Icon(Icons.delete,
-                                      color: Colors.red, size: 18),
-                                  onPressed: () {
-                                    setState(() {
-                                      _selectedQuantities.remove(item.id);
-                                    });
-                                  },
-                                ),
-                              ],
-                            )
-                          : IconButton(
-                              icon: const Icon(Icons.add),
-                              onPressed: item.availableQuantity > 0
-                                  ? () {
-                                      setState(() {
-                                        _selectedQuantities[item.id] = 1;
-                                      });
-                                    }
-                                  : null,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        if (isSelected)
+                          QuantitySelector(
+                            value: _selectedQuantities[item.id] ?? 1,
+                            max: item.availableQuantity,
+                            onChanged: (value) {
+                              setState(() {
+                                _selectedQuantities[item.id] = value;
+                              });
+                            },
+                            onRemove: () {
+                              setState(() {
+                                _selectedQuantities.remove(item.id);
+                              });
+                            },
+                          )
+                        else
+                          IconButton.filledTonal(
+                            tooltip: 'Add',
+                            icon: const Icon(Icons.add_rounded),
+                            style: IconButton.styleFrom(
+                              backgroundColor: AppColors.inkTint,
+                              foregroundColor: AppColors.ink,
                             ),
+                            onPressed: item.availableQuantity > 0
+                                ? () {
+                                    setState(() {
+                                      _selectedQuantities[item.id] = 1;
+                                    });
+                                  }
+                                : null,
+                          ),
+                      ],
                     ),
                   );
                 },
@@ -443,7 +405,7 @@ class _AddRentalScreenState extends State<AddRentalScreen> {
       case 'furniture':
         return Icons.chair;
       default:
-        return Icons.category;
+        return Icons.category_outlined;
     }
   }
 
@@ -451,17 +413,26 @@ class _AddRentalScreenState extends State<AddRentalScreen> {
         children: [
           Expanded(
             child: _buildDatePicker(
-              label: 'Start Date',
+              label: 'Start',
               date: _startDate,
-              onDateSelected: (date) => setState(() => _startDate = date),
+              onDateSelected: (date) => setState(() {
+                _startDate = date;
+                if (_endDate.isBefore(_startDate)) {
+                  _endDate = _startDate.add(const Duration(days: 1));
+                }
+              }),
               firstDate: DateTime.now(),
               lastDate: DateTime.now().add(const Duration(days: 365)),
             ),
           ),
-          const SizedBox(width: 16),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 8),
+            child: Icon(Icons.arrow_forward_rounded,
+                size: 18, color: AppColors.textFaint),
+          ),
           Expanded(
             child: _buildDatePicker(
-              label: 'End Date',
+              label: 'End',
               date: _endDate,
               onDateSelected: (date) => setState(() => _endDate = date),
               firstDate: _startDate,
@@ -478,94 +449,102 @@ class _AddRentalScreenState extends State<AddRentalScreen> {
     required DateTime firstDate,
     required DateTime lastDate,
   }) =>
-      InkWell(
-        onTap: () async {
-          final picked = await showDatePicker(
-            context: context,
-            initialDate: date,
-            firstDate: firstDate,
-            lastDate: lastDate,
-            builder: (context, child) {
-              return Theme(
-                data: Theme.of(context).copyWith(
-                  colorScheme: const ColorScheme.light(
-                    primary: Colors.blue,
-                    onPrimary: Colors.white,
-                    surface: Colors.white,
-                    onSurface: Colors.black,
+      Material(
+        color: AppColors.fill,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          onTap: () async {
+            final picked = await showDatePicker(
+              context: context,
+              initialDate: date.isBefore(firstDate) ? firstDate : date,
+              firstDate: firstDate,
+              lastDate: lastDate,
+            );
+            if (picked != null && picked != date) {
+              onDateSelected(picked);
+            }
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label.toUpperCase(),
+                  style: const TextStyle(
+                    fontSize: 11,
+                    letterSpacing: 1,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textMuted,
                   ),
-                  dialogBackgroundColor: Colors.white,
                 ),
-                child: child!,
-              );
-            },
-          );
-          if (picked != null && picked != date) {
-            onDateSelected(picked);
-          }
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            color: Colors.white,
-            border: Border.all(color: Colors.grey[300]!),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Colors.grey,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Row(
-                children: [
-                  const Icon(Icons.calendar_today,
-                      size: 20, color: Colors.blue),
-                  const SizedBox(width: 8),
-                  Text(
-                    DateFormat('MMM dd, yyyy').format(date),
-                    style: const TextStyle(fontSize: 16),
+                const SizedBox(height: 4),
+                Text(
+                  DateFormat('EEE, d MMM').format(date),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
                   ),
-                ],
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
         ),
       );
 
-  Widget _buildSaveButton() => SizedBox(
-        width: double.infinity,
-        child: ElevatedButton(
-          onPressed: _isSubmitting ? null : _submitRental,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Colors.blue[800],
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-            elevation: 0,
-          ),
-          child: _isSubmitting
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
-                  ),
-                )
-              : const Text(
-                  'Create Rental',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
+  Widget _buildSaveButton() {
+    final units = _selectedQuantities.values.fold(0, (a, b) => a + b);
+    return SafeArea(
+      top: false,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+        decoration: const BoxDecoration(
+          color: AppColors.surface,
+          border: Border(top: BorderSide(color: AppColors.line)),
         ),
-      );
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _selectedClient?.name ?? 'No client selected',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  Text(
+                    '$units unit${units == 1 ? '' : 's'} · $_rentalDaysLabel',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            ElevatedButton(
+              onPressed: _isSubmitting ? null : _submitRental,
+              child: _isSubmitting
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Create rental'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Future<void> _submitRental() async {
     if (_formKey.currentState == null || !_formKey.currentState!.validate()) {
@@ -704,43 +683,127 @@ class QuantitySelector extends StatelessWidget {
   final int value;
   final int max;
   final Function(int) onChanged;
+  final VoidCallback? onRemove;
 
   const QuantitySelector({
     super.key,
     required this.value,
     required this.max,
     required this.onChanged,
+    this.onRemove,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        IconButton(
-          icon: const Icon(Icons.remove, size: 18),
-          onPressed: value > 1 ? () => onChanged(value - 1) : null,
+    Widget btn(IconData icon, VoidCallback? onTap, String tip) => IconButton(
+          tooltip: tip,
+          icon: Icon(icon, size: 18),
+          onPressed: onTap,
           style: IconButton.styleFrom(
-            backgroundColor: Colors.grey[200],
+            foregroundColor: AppColors.ink,
             padding: EdgeInsets.zero,
-            minimumSize: const Size(32, 32),
+            minimumSize: const Size(34, 34),
+            fixedSize: const Size(34, 34),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Text('$value',
-              style: const TextStyle(fontWeight: FontWeight.bold)),
-        ),
-        IconButton(
-          icon: const Icon(Icons.add, size: 18),
-          onPressed: value < max ? () => onChanged(value + 1) : null,
-          style: IconButton.styleFrom(
-            backgroundColor: Colors.grey[200],
-            padding: EdgeInsets.zero,
-            minimumSize: const Size(32, 32),
+        );
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          value > 1 || onRemove == null
+              ? btn(Icons.remove_rounded,
+                  value > 1 ? () => onChanged(value - 1) : null, 'Less')
+              : btn(Icons.delete_outline_rounded, onRemove, 'Remove'),
+          SizedBox(
+            width: 28,
+            child: Text(
+              '$value',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
           ),
+          btn(Icons.add_rounded,
+              value < max ? () => onChanged(value + 1) : null, 'More'),
+        ],
+      ),
+    );
+  }
+}
+
+/// Numbered section on the new rental form.
+class _StepCard extends StatelessWidget {
+  final int step;
+  final String title;
+  final bool done;
+  final String? summary;
+  final List<Widget> children;
+
+  const _StepCard({
+    required this.step,
+    required this.title,
+    required this.done,
+    required this.children,
+    this.summary,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  width: 28,
+                  height: 28,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: done ? AppColors.ink : AppColors.fill,
+                    shape: BoxShape.circle,
+                  ),
+                  child: done
+                      ? const Icon(Icons.check_rounded,
+                          size: 16, color: Colors.white)
+                      : Text(
+                          '$step',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                ),
+                const SizedBox(width: 12),
+                Text(title, style: Theme.of(context).textTheme.titleMedium),
+                const Spacer(),
+                if (summary != null)
+                  Flexible(
+                    child: Text(
+                      summary!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppColors.ink,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            ...children,
+          ],
         ),
-      ],
+      ),
     );
   }
 }

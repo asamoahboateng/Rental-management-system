@@ -10,7 +10,9 @@ import 'package:crypto/crypto.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:rental_system/modals/rental_item.dart';
+import 'package:rental_system/theme/app_theme.dart';
 import 'package:rental_system/utils/snackbar.dart';
+import 'package:rental_system/widgets/ui.dart';
 import 'dart:async';
 
 class InventoryScreen extends StatefulWidget {
@@ -324,196 +326,228 @@ class _InventoryScreenState extends State<InventoryScreen> {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       return Scaffold(
-        body: Center(
-          child: TextButton(
-            onPressed: () {
-              print('Navigating to login screen');
-              Navigator.pushNamed(context, '/login');
-            },
-            child: const Text('Please sign in to view inventory'),
+        body: EmptyState(
+          icon: Icons.lock_outline_rounded,
+          title: 'You are signed out',
+          message: 'Sign in to view your inventory.',
+          action: FilledButton(
+            onPressed: () => Navigator.pushNamed(context, '/login'),
+            child: const Text('Sign in'),
           ),
         ),
       );
     }
 
     return Scaffold(
-      backgroundColor: Colors.grey[50],
-      appBar: AppBar(
-        backgroundColor: Colors.blue.shade900,
-        elevation: 0,
-        title: const Text(
-          'Inventory Management',
-          style: TextStyle(
-            fontFamily: 'PlayfairDisplay',
-            fontSize: 24,
-            fontWeight: FontWeight.w700,
-            color: Colors.white,
-          ),
-        ),
-        centerTitle: true,
-        actions: [
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.sort, color: Colors.white),
-            onSelected: (value) {
-              setState(() {
-                _sortBy = value;
-                _sortItems();
-              });
-            },
-            itemBuilder: (context) => [
-              const PopupMenuItem(value: 'name', child: Text('Sort by Name')),
-              const PopupMenuItem(
-                  value: 'quantity', child: Text('Sort by Quantity')),
-              const PopupMenuItem(
-                  value: 'availability', child: Text('Sort by Availability')),
-            ],
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        backgroundColor: Colors.blue.shade900,
-        onPressed: () {
-          print('Floating action button pressed to open add item dialog');
-          _showAddItemDialog(context);
-        },
-        child: const Icon(Icons.add, color: Colors.white),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _showAddItemDialog(context),
+        icon: const Icon(Icons.add_rounded),
+        label: const Text('Add item'),
         tooltip: 'Add New Item',
       ),
-      body: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('rental_items')
-            .where('userId', isEqualTo: user.uid)
-            .snapshots(),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            print('Firestore stream error: ${snapshot.error}');
-            return const Center(child: Text('Error loading items'));
-          }
-          if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-            return const Center(child: Text('No items found'));
-          }
-
-          _allItems = snapshot.data!.docs
-              .map((doc) {
-                final data = doc.data() as Map<String, dynamic>;
-                try {
-                  return RentalItem.fromMap(data);
-                } catch (e) {
-                  print('Error parsing Firestore item: $e, data: $data');
-                  return null;
-                }
-              })
-              .where((item) => item != null)
-              .cast<RentalItem>()
-              .toList();
-
-          final query = _searchController.text.trim().toLowerCase();
-          _filteredItems = _allItems
-              .where((item) => item.name.toLowerCase().contains(query))
-              .toList();
-          _sortItems();
-
-          return Column(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 16.0, vertical: 12.0),
-                color: Colors.blue.shade900,
-                child: TextField(
-                  controller: _searchController,
-                  decoration: InputDecoration(
-                    hintText: 'Search items...',
-                    hintStyle: TextStyle(color: Colors.grey[400]),
-                    prefixIcon: Icon(Icons.search, color: Colors.grey[400]),
-                    suffixIcon: _searchController.text.isNotEmpty
-                        ? IconButton(
-                            icon: Icon(Icons.clear, color: Colors.grey[400]),
-                            onPressed: () {
-                              _searchController.clear();
-                              _filterAndSortItems();
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: Colors.white,
-                    contentPadding: const EdgeInsets.symmetric(
-                        vertical: 15.0, horizontal: 20.0),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(30.0),
-                      borderSide: BorderSide.none,
-                    ),
+      body: SafeArea(
+        bottom: false,
+        child: StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('rental_items')
+              .where('userId', isEqualTo: user.uid)
+              .snapshots(),
+          builder: (context, snapshot) {
+            final header = PageHeader(
+              eyebrow: 'Inventory',
+              title: 'Your stock',
+              actions: [
+                PopupMenuButton<String>(
+                  tooltip: 'Sort',
+                  icon: const Icon(Icons.swap_vert_rounded, size: 22),
+                  style: IconButton.styleFrom(
+                    backgroundColor: AppColors.surface,
+                    side: const BorderSide(color: AppColors.line),
+                    fixedSize: const Size(44, 44),
                   ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.all(16.0),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _StatsCard(
-                        title: 'Total Items',
-                        value: _allItems.length.toString(),
-                        icon: Icons.inventory,
-                        color: Colors.blue,
+                  onSelected: (value) {
+                    setState(() {
+                      _sortBy = value;
+                      _sortItems();
+                    });
+                  },
+                  itemBuilder: (context) => [
+                    for (final opt in const [
+                      ('name', 'Name'),
+                      ('quantity', 'Quantity'),
+                      ('availability', 'Availability'),
+                    ])
+                      CheckedPopupMenuItem(
+                        value: opt.$1,
+                        checked: _sortBy == opt.$1,
+                        child: Text('Sort by ${opt.$2}'),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _StatsCard(
-                        title: 'Available',
-                        value: _allItems
-                            .where((item) => item.available)
-                            .length
-                            .toString(),
-                        icon: Icons.check_circle,
-                        color: Colors.green,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _StatsCard(
-                        title: 'Out of Stock',
-                        value: _allItems
-                            .where((item) => !item.available)
-                            .length
-                            .toString(),
-                        icon: Icons.warning,
-                        color: Colors.red,
-                      ),
-                    ),
                   ],
                 ),
+              ],
+              bottom: AppSearchField(
+                controller: _searchController,
+                hint: 'Search items',
+                onClear: () {
+                  _searchController.clear();
+                  _filterAndSortItems();
+                },
               ),
-              Expanded(
-                child: _filteredItems.isEmpty
-                    ? const Center(
-                        child: Text(
-                          'No items found',
-                          style: TextStyle(fontSize: 16, color: Colors.grey),
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                        itemCount: _filteredItems.length,
-                        itemBuilder: (context, index) {
-                          final item = _filteredItems[index];
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 12.0),
-                            child: _InventoryCard(
-                              item: item,
-                              onTap: () =>
-                                  _showItemDetailsDialog(context, item, index),
+            );
+
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return Column(children: [
+                header,
+                const Expanded(
+                    child: Center(child: CircularProgressIndicator())),
+              ]);
+            }
+            if (snapshot.hasError) {
+              print('Firestore stream error: ${snapshot.error}');
+              return Column(children: [
+                header,
+                const Expanded(
+                  child: EmptyState(
+                    icon: Icons.cloud_off_rounded,
+                    title: 'Couldn\'t load items',
+                    message: 'Check your connection and try again.',
+                  ),
+                ),
+              ]);
+            }
+
+            _allItems = (snapshot.data?.docs ?? [])
+                .map((doc) {
+                  final data = doc.data() as Map<String, dynamic>;
+                  try {
+                    return RentalItem.fromMap(data);
+                  } catch (e) {
+                    print('Error parsing Firestore item: $e, data: $data');
+                    return null;
+                  }
+                })
+                .where((item) => item != null)
+                .cast<RentalItem>()
+                .toList();
+
+            final query = _searchController.text.trim().toLowerCase();
+            _filteredItems = _allItems
+                .where((item) => item.name.toLowerCase().contains(query))
+                .toList();
+            _sortItems();
+
+            final available = _allItems.where((i) => i.available).length;
+
+            return Column(
+              children: [
+                header,
+                StatStrip(stats: [
+                  StatData('Items', '${_allItems.length}',
+                      Icons.inventory_2_outlined, Tone.ink),
+                  StatData('In stock', '$available',
+                      Icons.check_circle_outline, Tone.success),
+                  StatData('Out', '${_allItems.length - available}',
+                      Icons.error_outline, Tone.danger),
+                ]),
+                Expanded(
+                  child: _allItems.isEmpty
+                      ? EmptyState(
+                          icon: Icons.inventory_2_outlined,
+                          title: 'No items yet',
+                          message:
+                              'Add the chairs, tables and equipment you rent out.',
+                          action: FilledButton.icon(
+                            onPressed: () => _showAddItemDialog(context),
+                            icon: const Icon(Icons.add_rounded),
+                            label: const Text('Add your first item'),
+                          ),
+                        )
+                      : _filteredItems.isEmpty
+                          ? const EmptyState(
+                              icon: Icons.search_off_rounded,
+                              title: 'No matches',
+                              message: 'Try a different search term.',
+                            )
+                          : ListView.separated(
+                              padding:
+                                  const EdgeInsets.fromLTRB(20, 8, 20, 100),
+                              itemCount: _filteredItems.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: 10),
+                              itemBuilder: (context, index) {
+                                final item = _filteredItems[index];
+                                return _InventoryCard(
+                                  item: item,
+                                  onTap: () => _showItemDetailsDialog(
+                                      context, item, index),
+                                );
+                              },
                             ),
-                          );
-                        },
-                      ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Shared form body for the add and edit item dialogs.
+  Widget _itemForm({
+    required TextEditingController name,
+    required TextEditingController quantity,
+    required TextEditingController price,
+    required TextEditingController category,
+    required bool isPickingImage,
+    required VoidCallback onPickImage,
+    String? currentImageUrl,
+  }) {
+    return SingleChildScrollView(
+      child: FieldStack(
+        children: [
+          _ImagePickerTile(
+            selected: _selectedImage,
+            currentUrl: currentImageUrl,
+            busy: isPickingImage,
+            onTap: isPickingImage ? null : onPickImage,
+          ),
+          TextField(
+            controller: name,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(labelText: 'Item name'),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: quantity,
+                  decoration: const InputDecoration(labelText: 'Quantity'),
+                  keyboardType: TextInputType.number,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: price,
+                  decoration: const InputDecoration(
+                    labelText: 'Price / unit',
+                    prefixText: 'GHC ',
+                  ),
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                ),
               ),
             ],
-          );
-        },
+          ),
+          TextField(
+            controller: category,
+            textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(
+              labelText: 'Category',
+              hintText: 'e.g. Chairs, Tableware',
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -533,92 +567,26 @@ class _InventoryScreenState extends State<InventoryScreen> {
           builder: (context, setDialogState) {
             print('Building add item dialog UI');
             return AlertDialog(
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(15.0)),
-              title: const Text('Add New Item'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: nameController,
-                      decoration: const InputDecoration(
-                        labelText: 'Item Name',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: quantityController,
-                      decoration: const InputDecoration(
-                        labelText: 'Quantity',
-                        border: OutlineInputBorder(),
-                      ),
-                      keyboardType: TextInputType.number,
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: priceController,
-                      decoration: const InputDecoration(
-                        labelText: 'Price (e.g., GHC 5/unit)',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: categoryController,
-                      decoration: const InputDecoration(
-                        labelText: 'Category',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    ElevatedButton(
-                      onPressed: isPickingImage
-                          ? null
-                          : () async {
-                              print('A. Pick Image button pressed');
-                              setDialogState(() {
-                                print('B. Setting isPickingImage to true');
-                                isPickingImage = true;
-                              });
-                              print('C. Calling _pickImage');
-                              final image = await _pickImage();
-                              print(
-                                  'D. _pickImage returned, image: ${image?.path}');
-                              setDialogState(() {
-                                print(
-                                    'E. Setting isPickingImage to false, updating _selectedImage');
-                                isPickingImage = false;
-                                _selectedImage = image;
-                              });
-                              if (image != null) {
-                                print('F. Showing success snackbar');
-                                Snackbarwidget.show(
-                                    context, 'Image selected successfully');
-                              }
-                            },
-                      child: Text(isPickingImage
-                          ? 'Picking...'
-                          : _selectedImage == null
-                              ? 'Pick Image'
-                              : 'Image Selected'),
-                    ),
-                    if (_selectedImage != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12.0),
-                        child: Image.file(
-                          File(_selectedImage!.path),
-                          height: 100,
-                          width: 100,
-                          fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) {
-                            print('Error displaying image: $error');
-                            return const Text('Error loading image');
-                          },
-                        ),
-                      ),
-                  ],
+              title: const Text('New item'),
+              content: SizedBox(
+                width: 420,
+                child: _itemForm(
+                  name: nameController,
+                  quantity: quantityController,
+                  price: priceController,
+                  category: categoryController,
+                  isPickingImage: isPickingImage,
+                  currentImageUrl: null,
+                  onPickImage: () async {
+                  setDialogState(() {
+                    isPickingImage = true;
+                  });
+                  final image = await _pickImage();
+                  setDialogState(() {
+                    isPickingImage = false;
+                    if (image != null) _selectedImage = image;
+                  });
+                },
                 ),
               ),
               actions: [
@@ -632,8 +600,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     Navigator.of(context).pop();
                   },
                 ),
-                TextButton(
-                  child: Text('Add', style: TextStyle(color: Colors.blue[900])),
+                FilledButton(
+                  child: const Text('Add item'),
                   onPressed: () async {
                     print('Add button pressed');
                     if (nameController.text.trim().isEmpty ||
@@ -709,106 +677,26 @@ class _InventoryScreenState extends State<InventoryScreen> {
           builder: (context, setDialogState) {
             print('Building edit item dialog UI');
             return AlertDialog(
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(15.0)),
-              title: const Text('Edit Item'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: nameController,
-                      decoration: const InputDecoration(
-                        labelText: 'Item Name',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: quantityController,
-                      decoration: const InputDecoration(
-                        labelText: 'Quantity',
-                        border: OutlineInputBorder(),
-                      ),
-                      keyboardType: TextInputType.number,
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: priceController,
-                      decoration: const InputDecoration(
-                        labelText: 'Price (e.g., GHC 5/unit)',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: categoryController,
-                      decoration: const InputDecoration(
-                        labelText: 'Category',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    ElevatedButton(
-                      onPressed: isPickingImage
-                          ? null
-                          : () async {
-                              print('A. Pick Image button pressed for edit');
-                              setDialogState(() {
-                                print('B. Setting isPickingImage to true');
-                                isPickingImage = true;
-                              });
-                              print('C. Calling _pickImage');
-                              final image = await _pickImage();
-                              print(
-                                  'D. _pickImage returned, image: ${image?.path}');
-                              setDialogState(() {
-                                print(
-                                    'E. Setting isPickingImage to false, updating _selectedImage');
-                                isPickingImage = false;
-                                _selectedImage = image;
-                              });
-                              if (image != null) {
-                                print('F. Showing success snackbar');
-                                Snackbarwidget.show(
-                                    context, 'Image selected successfully');
-                              }
-                            },
-                      child: Text(isPickingImage
-                          ? 'Picking...'
-                          : _selectedImage == null
-                              ? 'Change Image'
-                              : 'New Image Selected'),
-                    ),
-                    if (_selectedImage != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12.0),
-                        child: Image.file(
-                          File(_selectedImage!.path),
-                          height: 100,
-                          width: 100,
-                          fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) {
-                            print('Error displaying image: $error');
-                            return const Text('Error loading image');
-                          },
-                        ),
-                      ),
-                    if (_selectedImage == null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12.0),
-                        child: Image.network(
-                          item.imageUrl,
-                          height: 100,
-                          width: 100,
-                          fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) {
-                            print('Error displaying current image: $error');
-                            return const Text('Error loading current image');
-                          },
-                        ),
-                      ),
-                  ],
+              title: const Text('Edit item'),
+              content: SizedBox(
+                width: 420,
+                child: _itemForm(
+                  name: nameController,
+                  quantity: quantityController,
+                  price: priceController,
+                  category: categoryController,
+                  isPickingImage: isPickingImage,
+                  currentImageUrl: item.imageUrl,
+                  onPickImage: () async {
+                  setDialogState(() {
+                    isPickingImage = true;
+                  });
+                  final image = await _pickImage();
+                  setDialogState(() {
+                    isPickingImage = false;
+                    if (image != null) _selectedImage = image;
+                  });
+                },
                 ),
               ),
               actions: [
@@ -822,9 +710,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     Navigator.of(context).pop();
                   },
                 ),
-                TextButton(
-                  child:
-                      Text('Update', style: TextStyle(color: Colors.blue[900])),
+                FilledButton(
+                  child: const Text('Save changes'),
                   onPressed: () async {
                     print('Update button pressed');
                     if (nameController.text.trim().isEmpty ||
@@ -892,126 +779,185 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
   void _showItemDetailsDialog(
       BuildContext context, RentalItem item, int index) {
-    print('Opening item details dialog for: ${item.name}');
-    showDialog(
+    final pageContext = this.context;
+    final rented = item.quantity - item.availableQuantity;
+    showModalBottomSheet(
       context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(15.0)),
-          title: Text(item.name),
-          content: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(context).size.height * 0.6,
-              maxWidth: MediaQuery.of(context).size.width * 0.8,
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    height: 150,
-                    width: MediaQuery.of(context).size.width * 0.8,
-                    child: Image.network(
-                      item.imageUrl,
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) => const Icon(
-                        Icons.image_not_supported,
-                        size: 100,
-                        color: Colors.grey,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ItemThumb(
+                  url: item.imageUrl,
+                  width: double.infinity,
+                  height: 180,
+                  radius: AppRadius.lg,
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        item.name,
+                        style: Theme.of(sheetContext).textTheme.headlineSmall,
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text('Category: ${item.category}'),
-                  const SizedBox(height: 8),
-                  Text('Total Quantity: ${item.quantity}'),
-                  const SizedBox(height: 8),
-                  Text('Available: ${item.availableQuantity}'),
-                  const SizedBox(height: 8),
-                  Text('Rented: ${item.quantity - item.availableQuantity}'),
-                  const SizedBox(height: 8),
-                  Text('Price: ${item.price}'),
-                  const SizedBox(height: 8),
-                  Text(
-                      'Status: ${item.available ? "Available" : "Out of Stock"}'),
+                    _AvailabilityPill(available: item.available),
+                  ],
+                ),
+                if (item.category.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(item.category,
+                      style: const TextStyle(color: AppColors.textMuted)),
                 ],
-              ),
+                const SizedBox(height: 16),
+                _StockBar(item: item),
+                const SizedBox(height: 8),
+                DetailRow(
+                  icon: Icons.sell_outlined,
+                  label: 'Price per unit',
+                  value: formatPrice(item.price),
+                ),
+                const Divider(),
+                DetailRow(
+                  icon: Icons.inventory_2_outlined,
+                  label: 'Total quantity',
+                  value: '${item.quantity}',
+                ),
+                const Divider(),
+                DetailRow(
+                  icon: Icons.check_circle_outline,
+                  label: 'Available',
+                  value: '${item.availableQuantity}',
+                  valueColor: AppColors.success,
+                ),
+                const Divider(),
+                DetailRow(
+                  icon: Icons.local_shipping_outlined,
+                  label: 'Currently rented',
+                  value: '$rented',
+                ),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.danger,
+                        ),
+                        icon: const Icon(Icons.delete_outline_rounded),
+                        label: const Text('Delete'),
+                        onPressed: () async {
+                          final confirm = await showDialog<bool>(
+                            context: sheetContext,
+                            builder: (c) => AlertDialog(
+                              title: Text('Delete ${item.name}?'),
+                              content: const Text(
+                                  'This removes the item and its photo. This can\'t be undone.'),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.of(c).pop(false),
+                                  child: const Text('Cancel'),
+                                ),
+                                FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: AppColors.danger,
+                                  ),
+                                  onPressed: () => Navigator.of(c).pop(true),
+                                  child: const Text('Delete'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (confirm != true) return;
+                          if (sheetContext.mounted) {
+                            Navigator.of(sheetContext).pop();
+                          }
+                          await _deleteItem(item);
+                          if (pageContext.mounted) {
+                            Snackbarwidget.show(
+                                pageContext, '${item.name} deleted');
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        icon: const Icon(Icons.edit_outlined),
+                        label: const Text('Edit'),
+                        onPressed: () {
+                          Navigator.of(sheetContext).pop();
+                          _showEditItemDialog(pageContext, item);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
-          actions: [
-            TextButton(
-              child: const Text('Edit', style: TextStyle(color: Colors.blue)),
-              onPressed: () {
-                print('Edit button pressed for: ${item.name}');
-                Navigator.of(context).pop();
-                _showEditItemDialog(context, item);
-              },
-            ),
-            TextButton(
-              child: const Text('Delete', style: TextStyle(color: Colors.red)),
-              onPressed: () async {
-                print('Delete button pressed for: ${item.name}');
-                Navigator.of(context).pop();
-                await _deleteItem(item);
-                Snackbarwidget.show(context, '${item.name} deleted!');
-              },
-            ),
-            TextButton(
-              child: const Text('Close'),
-              onPressed: () {
-                print('Closing item details dialog');
-                Navigator.of(context).pop();
-              },
-            ),
-          ],
         );
       },
     );
   }
 }
 
-class _StatsCard extends StatelessWidget {
-  final String title;
-  final String value;
-  final IconData icon;
-  final Color color;
-  const _StatsCard({
-    required this.title,
-    required this.value,
-    required this.icon,
-    required this.color,
-  });
+/// Shows a numeric price as "GHC 5.00"; leaves other text untouched.
+String formatPrice(String raw) {
+  final n = double.tryParse(raw.trim());
+  return n == null ? raw : 'GHC ${n.toStringAsFixed(2)}';
+}
+
+class _AvailabilityPill extends StatelessWidget {
+  final bool available;
+  const _AvailabilityPill({required this.available});
+
   @override
   Widget build(BuildContext context) {
-    return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          children: [
-            Icon(icon, color: color, size: 24),
-            const SizedBox(height: 8),
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                color: color,
-              ),
-            ),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 12,
-                color: Colors.grey,
-              ),
-            ),
-          ],
+    return StatusPill(
+      label: available ? 'In stock' : 'Out of stock',
+      tone: available ? Tone.success : Tone.danger,
+    );
+  }
+}
+
+class _StockBar extends StatelessWidget {
+  final RentalItem item;
+  const _StockBar({required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    final ratio = item.quantity <= 0
+        ? 0.0
+        : (item.availableQuantity / item.quantity).clamp(0.0, 1.0);
+    final low = ratio < 0.2;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(99),
+          child: LinearProgressIndicator(
+            value: ratio,
+            minHeight: 6,
+            backgroundColor: AppColors.fill,
+            color: low ? AppColors.saffron : AppColors.ink,
+          ),
         ),
-      ),
+        const SizedBox(height: 6),
+        Text(
+          '${item.availableQuantity} of ${item.quantity} available',
+          style: const TextStyle(
+            fontSize: 12,
+            color: AppColors.textMuted,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1023,108 +969,165 @@ class _InventoryCard extends StatelessWidget {
     required this.item,
     required this.onTap,
   });
+
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return SurfaceCard(
       onTap: onTap,
-      child: Card(
-        elevation: 6,
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(15.0)),
-        child: Container(
-          height: 120,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(15.0),
-            color: Colors.white,
-          ),
-          child: Row(
-            children: [
-              ClipRRect(
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(15.0),
-                  bottomLeft: Radius.circular(15.0),
-                ),
-                child: Image.network(
-                  item.imageUrl,
-                  width: 100,
-                  height: double.infinity,
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) {
-                    return Container(
-                      width: 100,
-                      height: double.infinity,
-                      color: Colors.grey[300],
-                      child: const Icon(Icons.image_not_supported,
-                          color: Colors.grey),
-                    );
-                  },
-                ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.all(12.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        children: [
+          ItemThumb(url: item.imageUrl, width: 76, height: 76),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
                         item.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.black87,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        item.category,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Price: ${item.price}',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.blue[900],
-                        ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      formatPrice(item.price),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.ink,
                       ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          Text(
-                            'Available: ${item.availableQuantity}/${item.quantity}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Colors.black54,
-                            ),
-                          ),
-                          const Spacer(),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: item.available ? Colors.green : Colors.red,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Text(
-                              item.available ? 'Available' : 'Out of Stock',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 10,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  item.category.isEmpty ? 'Uncategorised' : item.category,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textMuted,
                   ),
                 ),
-              ),
+                const SizedBox(height: 10),
+                _StockBar(item: item),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Photo slot at the top of the add / edit item form.
+class _ImagePickerTile extends StatelessWidget {
+  final XFile? selected;
+  final String? currentUrl;
+  final bool busy;
+  final VoidCallback? onTap;
+
+  const _ImagePickerTile({
+    required this.selected,
+    required this.currentUrl,
+    required this.busy,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    Widget preview;
+    if (selected != null) {
+      preview = Image.file(
+        File(selected!.path),
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+      );
+    } else if (currentUrl != null) {
+      preview = ItemThumb(
+        url: currentUrl!,
+        width: double.infinity,
+        height: double.infinity,
+        radius: 0,
+      );
+    } else {
+      preview = const Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.add_photo_alternate_outlined,
+              size: 32, color: AppColors.ink),
+          SizedBox(height: 6),
+          Text(
+            'Add a photo',
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: AppColors.ink,
+            ),
+          ),
+          Text(
+            'Optional',
+            style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+          ),
+        ],
+      );
+    }
+
+    final hasImage = selected != null || currentUrl != null;
+    return Material(
+      color: AppColors.fill,
+      borderRadius: BorderRadius.circular(AppRadius.md),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: 140,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              preview,
+              if (busy)
+                Container(
+                  color: Colors.white70,
+                  alignment: Alignment.center,
+                  child: const CircularProgressIndicator(),
+                ),
+              if (hasImage && !busy)
+                Positioned(
+                  right: 8,
+                  bottom: 8,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.6),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.photo_camera_outlined,
+                            size: 14, color: Colors.white),
+                        SizedBox(width: 4),
+                        Text(
+                          'Change',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
             ],
           ),
         ),

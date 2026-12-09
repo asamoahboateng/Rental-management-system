@@ -5,7 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:rental_system/modals/clients.dart';
 import 'package:rental_system/modals/rental.dart';
 import 'package:rental_system/modals/rental_item.dart';
+import 'package:intl/intl.dart';
 import 'package:rental_system/screens/add_rentals.dart';
+import 'package:rental_system/theme/app_theme.dart';
+import 'package:rental_system/utils/snackbar.dart';
+import 'package:rental_system/widgets/ui.dart';
 
 class RentalsScreen extends StatefulWidget {
   const RentalsScreen({super.key});
@@ -24,8 +28,6 @@ class _RentalsScreenState extends State<RentalsScreen>
   String _lastSearchQuery = '';
   RentalStatus? _lastStatusFilter;
   Timer? _debounce;
-  final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
-      GlobalKey<ScaffoldMessengerState>();
 
   @override
   void initState() {
@@ -72,49 +74,14 @@ class _RentalsScreenState extends State<RentalsScreen>
   }
 
   void _showAnimatedSnackBar(SnackBar snackBar) {
-    print('Showing animated snackbar: ${snackBar.content}');
-    final controller = AnimationController(
-      duration: const Duration(milliseconds: 300),
-      vsync: this,
-    );
-    final animation = Tween<Offset>(
-      begin: const Offset(0, 1),
-      end: Offset.zero,
-    ).animate(CurvedAnimation(
-      parent: controller,
-      curve: Curves.easeOutCubic,
-    ));
-
-    final snackBarKey = GlobalKey();
-    final snackBarWidget = SlideTransition(
-      position: animation,
-      child: Container(
-        key: snackBarKey,
-        child: snackBar,
-      ),
-    );
-
-    _scaffoldMessengerKey.currentState?.showSnackBar(
-      SnackBar(
-        content: snackBarWidget,
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        behavior: SnackBarBehavior.floating,
-        duration: snackBar.duration,
-        margin: EdgeInsets.zero,
-        padding: EdgeInsets.zero,
-      ),
-    );
-
-    controller.forward().then((_) {
-      print('Snackbar animation completed');
-      Future.delayed(snackBar.duration, () {
-        controller.reverse().then((_) {
-          print('Snackbar dismissed');
-          controller.dispose();
-        });
-      });
-    });
+    final content = snackBar.content;
+    final message = content is Text ? (content.data ?? '') : '';
+    final isError = snackBar.backgroundColor == Colors.red ||
+        message.startsWith('Error') ||
+        message.startsWith('Cannot') ||
+        message.startsWith('Please');
+    if (!mounted) return;
+    AppToast.show(context, message, isError: isError);
   }
 
   Future<void> _markAsReturned(Rental rental) async {
@@ -160,255 +127,224 @@ class _RentalsScreenState extends State<RentalsScreen>
 
     if (user == null) {
       return Scaffold(
-        body: Center(
-          child: TextButton(
-            onPressed: () {
-              print('Navigating to login screen');
-              Navigator.pushNamed(context, '/login');
-            },
-            child: const Text('Please sign in to view rentals'),
+        body: EmptyState(
+          icon: Icons.lock_outline_rounded,
+          title: 'You are signed out',
+          message: 'Sign in to view your rentals.',
+          action: FilledButton(
+            onPressed: () => Navigator.pushNamed(context, '/login'),
+            child: const Text('Sign in'),
           ),
         ),
       );
     }
 
     return Scaffold(
-      key: _scaffoldMessengerKey,
-      backgroundColor: Colors.grey[50],
-      appBar: AppBar(
-        backgroundColor: Colors.blue.shade900,
-        title: const Text(
-          'Rental Management',
-          style: TextStyle(
-            fontFamily: 'PlayfairDisplay',
-            fontSize: 24,
-            fontWeight: FontWeight.w700,
-            color: Colors.white,
-          ),
-        ),
-        centerTitle: true,
-        actions: [
-          PopupMenuButton<RentalStatus?>(
-            icon: const Icon(Icons.filter_list, color: Colors.white),
-            onSelected: (status) {
-              setState(() {
-                _statusFilter = status;
-                _onSearchChanged();
-              });
-              print('Status filter set to: ${status?.name ?? 'All'}');
-            },
-            itemBuilder: (context) => [
-              const PopupMenuItem(value: null, child: Text('All Rentals')),
-              const PopupMenuItem(
-                  value: RentalStatus.active, child: Text('Active')),
-              const PopupMenuItem(
-                  value: RentalStatus.completed, child: Text('Completed')),
-              const PopupMenuItem(
-                  value: RentalStatus.overdue, child: Text('Overdue')),
-            ],
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        backgroundColor: Colors.blue[900],
+      floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
-          print('Navigating to AddRentalScreen');
           Navigator.push(
             context,
             MaterialPageRoute(builder: (context) => const AddRentalScreen()),
           );
         },
-        child: const Icon(Icons.add, color: Colors.white),
+        icon: const Icon(Icons.add_rounded),
+        label: const Text('New rental'),
         tooltip: 'Add New Rental',
       ),
-      body: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('rentals')
-            .where('userId', isEqualTo: user.uid)
-            .snapshots(),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            print('Firestore stream error: ${snapshot.error}');
-            return const Center(child: Text('Error loading rentals'));
-          }
-          if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-            return const Center(child: Text('No rentals found'));
-          }
+      body: SafeArea(
+        bottom: false,
+        child: StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('rentals')
+              .where('userId', isEqualTo: user.uid)
+              .snapshots(),
+          builder: (context, snapshot) {
+            final header = PageHeader(
+              eyebrow: 'Rentals',
+              title: 'Bookings',
+              bottom: AppSearchField(
+                key: const ValueKey('searchRentalTextField'),
+                controller: _searchController,
+                focusNode: _searchFocusNode,
+                hint: 'Search rentals',
+                onClear: () {
+                  _searchController.clear();
+                  _searchFocusNode.requestFocus();
+                  setState(() {
+                    _filteredRentals = _allRentals;
+                    _lastSearchQuery = '';
+                  });
+                },
+              ),
+            );
 
-          _allRentals = snapshot.data!.docs
-              .map((doc) {
-                final data = doc.data() as Map<String, dynamic>;
-                data['id'] = doc.id; // Ensure ID is included
-                try {
-                  return Rental.fromMap(data);
-                } catch (e) {
-                  print('Error parsing Firestore rental: $e, data: $data');
-                  return null;
-                }
-              })
-              .where((rental) => rental != null)
-              .cast<Rental>()
-              .toList();
-
-          // Update filtered rentals only if necessary
-          if (_searchController.text.isEmpty && _statusFilter == null) {
-            _filteredRentals = _allRentals;
-          } else {
-            _onSearchChanged();
-          }
-
-          return Column(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 16.0, vertical: 12.0),
-                color: Colors.blue.shade900,
-                child: TextField(
-                  key: const ValueKey('searchRentalTextField'),
-                  controller: _searchController,
-                  focusNode: _searchFocusNode,
-                  decoration: InputDecoration(
-                    hintText: 'Search rentals...',
-                    hintStyle: TextStyle(color: Colors.grey[400]),
-                    prefixIcon: Icon(Icons.search, color: Colors.grey[400]),
-                    suffixIcon: _searchController.text.isNotEmpty
-                        ? IconButton(
-                            icon: Icon(Icons.clear, color: Colors.grey[400]),
-                            onPressed: () {
-                              _searchController.clear();
-                              _searchFocusNode.requestFocus();
-                              setState(() {
-                                _filteredRentals = _allRentals;
-                                _lastSearchQuery = '';
-                              });
-                              print(
-                                  'Cleared search, reset to ${_filteredRentals.length} rentals');
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: Colors.white,
-                    contentPadding: const EdgeInsets.symmetric(
-                        vertical: 15.0, horizontal: 20.0),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(30.0),
-                      borderSide: BorderSide.none,
-                    ),
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return Column(children: [
+                header,
+                const Expanded(
+                    child: Center(child: CircularProgressIndicator())),
+              ]);
+            }
+            if (snapshot.hasError) {
+              print('Firestore stream error: ${snapshot.error}');
+              return Column(children: [
+                header,
+                const Expanded(
+                  child: EmptyState(
+                    icon: Icons.cloud_off_rounded,
+                    title: 'Couldn\'t load rentals',
+                    message: 'Check your connection and try again.',
                   ),
                 ),
-              ),
-              Container(
-                padding: const EdgeInsets.all(16.0),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _StatsCard(
-                        title: 'Active',
-                        value: _allRentals
-                            .where((r) => r.status == RentalStatus.active)
-                            .length
-                            .toString(),
-                        icon: Icons.play_circle,
-                        color: Colors.green,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    /*   Expanded(
-                      child: _StatsCard(
-                        title: 'Upcoming',
-                        value: _allRentals
-                            .where((r) => r.status == RentalStatus.upcoming)
-                            .length
-                            .toString(),
-                        icon: Icons.schedule,
-                        color: Colors.blue,
-                      ),
-                    ), */
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _StatsCard(
-                        title: 'Completed',
-                        value: _allRentals
-                            .where((r) => r.status == RentalStatus.completed)
-                            .length
-                            .toString(),
-                        icon: Icons.check_circle,
-                        color: Colors.grey,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _StatsCard(
-                        title: 'Overdue',
-                        value: _allRentals
-                            .where((r) => r.status == RentalStatus.overdue)
-                            .length
-                            .toString(),
-                        icon: Icons.warning,
-                        color: Colors.red,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: _filteredRentals.isEmpty
-                    ? const Center(
-                        child: Text(
-                          'No rentals found',
-                          style: TextStyle(fontSize: 16, color: Colors.grey),
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                        itemCount: _filteredRentals.length,
-                        itemBuilder: (context, index) {
-                          final rental = _filteredRentals[index];
-                          return FutureBuilder<Map<String, dynamic>>(
-                            future: _fetchRentalDetails(rental),
-                            builder: (context, snapshot) {
-                              if (snapshot.connectionState ==
-                                  ConnectionState.waiting) {
-                                return const Padding(
-                                  padding: EdgeInsets.only(bottom: 12.0),
-                                  child: CircularProgressIndicator(),
+              ]);
+            }
+
+            _allRentals = (snapshot.data?.docs ?? [])
+                .map((doc) {
+                  final data = doc.data() as Map<String, dynamic>;
+                  data['id'] = doc.id; // Ensure ID is included
+                  try {
+                    return Rental.fromMap(data);
+                  } catch (e) {
+                    print('Error parsing Firestore rental: $e, data: $data');
+                    return null;
+                  }
+                })
+                .where((rental) => rental != null)
+                .cast<Rental>()
+                .toList();
+
+            // Update filtered rentals only if necessary
+            if (_searchController.text.isEmpty && _statusFilter == null) {
+              _filteredRentals = _allRentals;
+            } else {
+              _onSearchChanged();
+            }
+
+            int count(RentalStatus s) =>
+                _allRentals.where((r) => r.status == s).length;
+
+            return Column(
+              children: [
+                header,
+                StatStrip(stats: [
+                  StatData('Active', '${count(RentalStatus.active)}',
+                      Icons.play_circle_outline, Tone.success),
+                  StatData('Completed', '${count(RentalStatus.completed)}',
+                      Icons.check_circle_outline, Tone.neutral),
+                  StatData('Overdue', '${count(RentalStatus.overdue)}',
+                      Icons.warning_amber_rounded, Tone.danger),
+                ]),
+                _buildStatusFilter(),
+                Expanded(
+                  child: _allRentals.isEmpty
+                      ? EmptyState(
+                          icon: Icons.receipt_long_outlined,
+                          title: 'No rentals yet',
+                          message:
+                              'Book items out to a client to start tracking.',
+                          action: FilledButton.icon(
+                            onPressed: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => const AddRentalScreen()),
+                            ),
+                            icon: const Icon(Icons.add_rounded),
+                            label: const Text('Create a rental'),
+                          ),
+                        )
+                      : _filteredRentals.isEmpty
+                          ? const EmptyState(
+                              icon: Icons.filter_alt_off_outlined,
+                              title: 'Nothing here',
+                              message:
+                                  'No rentals match this filter or search.',
+                            )
+                          : ListView.separated(
+                              padding:
+                                  const EdgeInsets.fromLTRB(20, 4, 20, 100),
+                              itemCount: _filteredRentals.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: 10),
+                              itemBuilder: (context, index) {
+                                final rental = _filteredRentals[index];
+                                return FutureBuilder<Map<String, dynamic>>(
+                                  future: _fetchRentalDetails(rental),
+                                  builder: (context, snapshot) {
+                                    if (snapshot.connectionState ==
+                                        ConnectionState.waiting) {
+                                      return const _RentalCardSkeleton();
+                                    }
+                                    if (snapshot.hasError ||
+                                        !snapshot.hasData) {
+                                      print(
+                                          'Error fetching rental details: ${snapshot.error}');
+                                      return const SizedBox.shrink();
+                                    }
+                                    final details = snapshot.data!;
+                                    final clientName =
+                                        details['clientName'] as String;
+                                    final itemName =
+                                        details['itemName'] as String;
+                                    final clientPhone =
+                                        details['clientPhone'] as String;
+                                    return _RentalCard(
+                                      rental: rental,
+                                      clientName: clientName,
+                                      itemName: itemName,
+                                      clientPhone: clientPhone,
+                                      onTap: () => _showRentalDetailsDialog(
+                                          context,
+                                          rental,
+                                          clientName,
+                                          itemName,
+                                          clientPhone),
+                                    );
+                                  },
                                 );
-                              }
-                              if (snapshot.hasError || !snapshot.hasData) {
-                                print(
-                                    'Error fetching rental details: ${snapshot.error}');
-                                return const SizedBox.shrink();
-                              }
-                              final details = snapshot.data!;
-                              final clientName =
-                                  details['clientName'] as String;
-                              final itemName = details['itemName'] as String;
-                              final clientPhone =
-                                  details['clientPhone'] as String;
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: 12.0),
-                                child: _RentalCard(
-                                  rental: rental,
-                                  clientName: clientName,
-                                  itemName: itemName,
-                                  clientPhone: clientPhone,
-                                  onTap: () => _showRentalDetailsDialog(
-                                      context,
-                                      rental,
-                                      clientName,
-                                      itemName,
-                                      clientPhone),
-                                ),
-                              );
-                            },
-                          );
-                        },
-                      ),
-              ),
-            ],
+                              },
+                            ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusFilter() {
+    const options = <(RentalStatus?, String)>[
+      (null, 'All'),
+      (RentalStatus.active, 'Active'),
+      (RentalStatus.upcoming, 'Upcoming'),
+      (RentalStatus.completed, 'Completed'),
+      (RentalStatus.overdue, 'Overdue'),
+    ];
+    return SizedBox(
+      height: 52,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+        itemCount: options.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, i) {
+          final (status, label) = options[i];
+          final selected = _statusFilter == status;
+          return ChoiceChip(
+            label: Text(label),
+            selected: selected,
+            showCheckmark: false,
+            labelStyle: TextStyle(
+              color: selected ? Colors.white : AppColors.text,
+              fontWeight: FontWeight.w600,
+            ),
+            onSelected: (_) {
+              setState(() {
+                _statusFilter = status;
+                _onSearchChanged();
+              });
+            },
           );
         },
       ),
@@ -447,113 +383,131 @@ class _RentalsScreenState extends State<RentalsScreen>
 
   void _showRentalDetailsDialog(BuildContext context, Rental rental,
       String clientName, String itemName, String clientPhone) {
-    print('Opening rental details dialog for: ${rental.id}');
-    showDialog(
+    final fmt = DateFormat('EEE, d MMM yyyy');
+    final days = rental.endDate.difference(rental.startDate).inDays;
+    showModalBottomSheet(
       context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(15.0)),
-          title: Text('Rental Details'),
-          content: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(dialogContext).size.height * 0.6,
-              maxWidth: MediaQuery.of(dialogContext).size.width * 0.8,
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Client: $clientName'),
-                  const SizedBox(height: 8),
-                  Text('Phone: $clientPhone'),
-                  const SizedBox(height: 8),
-                  Text('Item: $itemName'),
-                  const SizedBox(height: 8),
-                  Text('Quantity: ${rental.quantity}'),
-                  const SizedBox(height: 8),
-                  Text(
-                      'Start Date: ${rental.startDate.day}/${rental.startDate.month}/${rental.startDate.year}'),
-                  const SizedBox(height: 8),
-                  Text(
-                      'End Date: ${rental.endDate.day}/${rental.endDate.month}/${rental.endDate.year}'),
-                  const SizedBox(height: 8),
-                  Text('Total Amount: \$${rental.totalAmount}'),
-                  const SizedBox(height: 8),
-                  Text('Status: ${rental.status.name.toUpperCase()}'),
-                ],
-              ),
+      isScrollControlled: true,
+      builder: (BuildContext sheetContext) {
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        itemName,
+                        style: Theme.of(sheetContext).textTheme.headlineSmall,
+                      ),
+                    ),
+                    _statusPill(rental.status),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${rental.quantity} unit${rental.quantity == 1 ? '' : 's'} · ${days < 1 ? 1 : days} day${days <= 1 ? '' : 's'}',
+                  style: const TextStyle(color: AppColors.textMuted),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.inkTint,
+                    borderRadius: BorderRadius.circular(AppRadius.md),
+                  ),
+                  child: Row(
+                    children: [
+                      const Text(
+                        'Total',
+                        style: TextStyle(
+                          color: AppColors.ink,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        'GHC ${rental.totalAmount}',
+                        style: const TextStyle(
+                          color: AppColors.ink,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                DetailRow(
+                  icon: Icons.person_outline_rounded,
+                  label: 'Client',
+                  value: clientName,
+                ),
+                const Divider(),
+                DetailRow(
+                  icon: Icons.phone_outlined,
+                  label: 'Phone',
+                  value: clientPhone,
+                ),
+                const Divider(),
+                DetailRow(
+                  icon: Icons.event_outlined,
+                  label: 'Starts',
+                  value: fmt.format(rental.startDate),
+                ),
+                const Divider(),
+                DetailRow(
+                  icon: Icons.event_available_outlined,
+                  label: 'Ends',
+                  value: fmt.format(rental.endDate),
+                ),
+                const SizedBox(height: 20),
+                if (rental.status != RentalStatus.completed &&
+                    rental.status != RentalStatus.overdue)
+                  ElevatedButton.icon(
+                    icon: const Icon(Icons.assignment_return_outlined),
+                    label: const Text('Mark as returned'),
+                    onPressed: () {
+                      Navigator.of(sheetContext).pop();
+                      _markAsReturned(rental);
+                    },
+                  )
+                else
+                  OutlinedButton(
+                    onPressed: () => Navigator.of(sheetContext).pop(),
+                    child: const Text('Close'),
+                  ),
+              ],
             ),
           ),
-          actions: [
-            if (rental.status != RentalStatus.completed &&
-                rental.status != RentalStatus.overdue)
-              TextButton(
-                child: const Text('Mark as Returned'),
-                onPressed: () {
-                  Navigator.of(dialogContext).pop();
-                  _markAsReturned(rental);
-                },
-              ),
-            TextButton(
-              child: const Text('Close'),
-              onPressed: () {
-                print('Closing rental details dialog');
-                Navigator.of(dialogContext).pop();
-              },
-            ),
-          ],
         );
       },
     );
   }
 }
 
-class _StatsCard extends StatelessWidget {
-  final String title;
-  final String value;
-  final IconData icon;
-  final Color color;
-
-  const _StatsCard({
-    required this.title,
-    required this.value,
-    required this.icon,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(12.0),
-        child: Column(
-          children: [
-            Icon(icon, color: color, size: 20),
-            const SizedBox(height: 4),
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: color,
-              ),
-            ),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 10,
-                color: Colors.grey,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+Tone _toneFor(RentalStatus status) {
+  switch (status) {
+    case RentalStatus.active:
+      return Tone.success;
+    case RentalStatus.upcoming:
+      return Tone.info;
+    case RentalStatus.completed:
+      return Tone.neutral;
+    case RentalStatus.overdue:
+      return Tone.danger;
   }
+}
+
+Widget _statusPill(RentalStatus status) {
+  final name = status.name;
+  return StatusPill(
+    label: name[0].toUpperCase() + name.substring(1),
+    tone: _toneFor(status),
+  );
 }
 
 class _RentalCard extends StatelessWidget {
@@ -571,106 +525,136 @@ class _RentalCard extends StatelessWidget {
     required this.onTap,
   });
 
-  Color _getStatusColor(RentalStatus status) {
-    switch (status) {
-      case RentalStatus.active:
-        return Colors.green;
-      case RentalStatus.upcoming:
-        return Colors.blue;
-      case RentalStatus.completed:
-        return Colors.grey;
-      case RentalStatus.overdue:
-        return Colors.red;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final tone = _toneFor(rental.status);
+    final range =
+        '${DateFormat('d MMM').format(rental.startDate)} – ${DateFormat('d MMM').format(rental.endDate)}';
+    return SurfaceCard(
       onTap: onTap,
-      child: Card(
-        elevation: 6,
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(15.0)),
-        child: Container(
-          padding: const EdgeInsets.all(16.0),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(15.0),
-            color: Colors.white,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    clientName,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.black87,
-                    ),
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        children: [
+          // Date badge
+          Container(
+            width: 56,
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            decoration: BoxDecoration(
+              color: tone.bg,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+            ),
+            child: Column(
+              children: [
+                Text(
+                  DateFormat('MMM').format(rental.startDate).toUpperCase(),
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1,
+                    color: tone.fg,
                   ),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: _getStatusColor(rental.status),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      rental.status.name.toUpperCase(),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                itemName,
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Colors.blue[900],
-                  fontWeight: FontWeight.w600,
                 ),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Text(
-                    'Qty: ${rental.quantity}',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Colors.grey,
-                    ),
+                Text(
+                  '${rental.startDate.day}',
+                  style: TextStyle(
+                    fontFamily: AppFonts.display,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    height: 1.1,
+                    color: tone.fg,
                   ),
-                  const SizedBox(width: 16),
-                  Text(
-                    '${rental.startDate.day}/${rental.startDate.month} - ${rental.endDate.day}/${rental.endDate.month}',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Colors.grey,
-                    ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  clientName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
                   ),
-                  const Spacer(),
-                  Text(
-                    '\$${rental.totalAmount}',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.black87,
-                    ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '$itemName  ×${rental.quantity}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.ink,
+                    fontWeight: FontWeight.w600,
                   ),
-                ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  range,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              _statusPill(rental.status),
+              const SizedBox(height: 10),
+              Text(
+                'GHC ${rental.totalAmount}',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ],
           ),
-        ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RentalCardSkeleton extends StatelessWidget {
+  const _RentalCardSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    Widget bar(double w, double h) => Container(
+          width: w,
+          height: h,
+          decoration: BoxDecoration(
+            color: AppColors.fill,
+            borderRadius: BorderRadius.circular(6),
+          ),
+        );
+    return SurfaceCard(
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        children: [
+          bar(56, 56),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                bar(140, 14),
+                const SizedBox(height: 8),
+                bar(100, 12),
+                const SizedBox(height: 8),
+                bar(80, 10),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

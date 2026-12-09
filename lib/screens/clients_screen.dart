@@ -2,9 +2,13 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:rental_system/modals/clients.dart';
 import 'package:rental_system/modals/rental.dart';
 import 'package:rental_system/modals/rental_item.dart';
+import 'package:rental_system/theme/app_theme.dart';
+import 'package:rental_system/utils/snackbar.dart';
+import 'package:rental_system/widgets/ui.dart';
 
 class ClientsScreen extends StatefulWidget {
   const ClientsScreen({super.key});
@@ -21,8 +25,6 @@ class _ClientsScreenState extends State<ClientsScreen>
   List<Client> _allClients = [];
   String _lastSearchQuery = '';
   Timer? _debounce;
-  final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
-      GlobalKey<ScaffoldMessengerState>();
 
   @override
   void initState() {
@@ -65,49 +67,14 @@ class _ClientsScreenState extends State<ClientsScreen>
   }
 
   void _showAnimatedSnackBar(SnackBar snackBar) {
-    print('Showing animated snackbar: ${snackBar.content}');
-    final controller = AnimationController(
-      duration: const Duration(milliseconds: 300),
-      vsync: this,
-    );
-    final animation = Tween<Offset>(
-      begin: const Offset(0, 1),
-      end: Offset.zero,
-    ).animate(CurvedAnimation(
-      parent: controller,
-      curve: Curves.easeOutCubic,
-    ));
-
-    final snackBarKey = GlobalKey();
-    final snackBarWidget = SlideTransition(
-      position: animation,
-      child: Container(
-        key: snackBarKey,
-        child: snackBar,
-      ),
-    );
-
-    _scaffoldMessengerKey.currentState?.showSnackBar(
-      SnackBar(
-        content: snackBarWidget,
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        behavior: SnackBarBehavior.floating,
-        duration: snackBar.duration,
-        margin: EdgeInsets.zero,
-        padding: EdgeInsets.zero,
-      ),
-    );
-
-    controller.forward().then((_) {
-      print('Snackbar animation completed');
-      Future.delayed(snackBar.duration, () {
-        controller.reverse().then((_) {
-          print('Snackbar dismissed');
-          controller.dispose();
-        });
-      });
-    });
+    final content = snackBar.content;
+    final message = content is Text ? (content.data ?? '') : '';
+    final isError = snackBar.backgroundColor == Colors.red ||
+        message.startsWith('Error') ||
+        message.startsWith('Cannot') ||
+        message.startsWith('Please');
+    if (!mounted) return;
+    AppToast.show(context, message, isError: isError);
   }
 
   Future<void> _addClient(
@@ -178,15 +145,14 @@ class _ClientsScreenState extends State<ClientsScreen>
     }
   }
 
-  Future<void> _updateClient(Client client, String name, String email,
-      String phone, String address) async {
-    print('Updating client: ${client.name} to new name: $name');
+  Future<void> _editClient(Client client) async {
+    print('Editing client: ${client.name}');
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       print('No user logged in');
       _showAnimatedSnackBar(
         SnackBar(
-          content: const Text('Please sign in to update clients'),
+          content: const Text('Please sign in to edit clients'),
           backgroundColor: Colors.red,
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -199,27 +165,15 @@ class _ClientsScreenState extends State<ClientsScreen>
       return;
     }
 
-    final updatedClient = Client(
-      id: client.id,
-      name: name,
-      email: email,
-      phone: phone,
-      address: address,
-      totalRentals: client.totalRentals,
-      activeRentals: client.activeRentals,
-      joinDate: client.joinDate,
-      userId: user.uid,
-    );
-
     try {
       await FirebaseFirestore.instance
           .collection('clients')
           .doc(client.id)
-          .update(updatedClient.toMap());
-      print('Client updated in Firestore: ${updatedClient.name}');
+          .update(client.toMap());
+      print('Client updated in Firestore: ${client.name}');
       _showAnimatedSnackBar(
         SnackBar(
-          content: Text('${updatedClient.name} updated!'),
+          content: Text('${client.name} updated!'),
           backgroundColor: Colors.green,
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -246,25 +200,8 @@ class _ClientsScreenState extends State<ClientsScreen>
     }
   }
 
-  Future<bool> _hasActiveRentals(String clientId) async {
-    try {
-      final snapshot = await FirebaseFirestore.instance
-          .collection('rentals')
-          .where('clientId', isEqualTo: clientId)
-          .where('status', whereIn: ['active', 'upcoming'])
-          .limit(1)
-          .get();
-      final hasActive = snapshot.docs.isNotEmpty;
-      print('Client $clientId has active rentals: $hasActive');
-      return hasActive;
-    } catch (e) {
-      print('Error checking active rentals for client $clientId: $e');
-      return false;
-    }
-  }
-
-  Future<void> _deleteClient(Client client) async {
-    print('Attempting to delete client: ${client.name}');
+  Future<void> _deleteClient(String clientId) async {
+    print('Deleting client with ID: $clientId');
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
       print('No user logged in');
@@ -283,34 +220,33 @@ class _ClientsScreenState extends State<ClientsScreen>
       return;
     }
 
-    // Check for active rentals
-    final hasActiveRentals = await _hasActiveRentals(client.id);
-    if (hasActiveRentals) {
-      print('Cannot delete client ${client.name} due to active rentals');
-      _showAnimatedSnackBar(
-        SnackBar(
-          content: const Text('Cannot delete client with active rentals'),
-          backgroundColor: Colors.red,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          behavior: SnackBarBehavior.floating,
-          margin: const EdgeInsets.all(16),
-          duration: const Duration(seconds: 3),
-          elevation: 6.0,
-        ),
-      );
-      return;
-    }
-
     try {
+      // First check if client has active rentals
+      final activeRentals = await _fetchActiveRentals(clientId);
+      if (activeRentals.isNotEmpty) {
+        _showAnimatedSnackBar(
+          SnackBar(
+            content: const Text('Cannot delete client with active rentals'),
+            backgroundColor: Colors.red,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            behavior: SnackBarBehavior.floating,
+            margin: const EdgeInsets.all(16),
+            duration: const Duration(seconds: 2),
+            elevation: 6.0,
+          ),
+        );
+        return;
+      }
+
       await FirebaseFirestore.instance
           .collection('clients')
-          .doc(client.id)
+          .doc(clientId)
           .delete();
-      print('Client deleted from Firestore: ${client.name}');
+      print('Client deleted from Firestore');
       _showAnimatedSnackBar(
         SnackBar(
-          content: Text('${client.name} deleted!'),
+          content: const Text('Client deleted successfully'),
           backgroundColor: Colors.green,
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -369,194 +305,107 @@ class _ClientsScreenState extends State<ClientsScreen>
   }
 
   void _showActiveRentalsDialog(BuildContext context, Client client) {
-    showDialog(
+    showModalBottomSheet(
       context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(15.0)),
-          title: Text('${client.name}\'s Active Rentals'),
-          content: ConstrainedBox(
+      isScrollControlled: true,
+      builder: (BuildContext sheetContext) {
+        return SafeArea(
+          child: ConstrainedBox(
             constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(dialogContext).size.height * 0.6,
-              maxWidth: MediaQuery.of(dialogContext).size.width * 0.8,
+              maxHeight: MediaQuery.of(sheetContext).size.height * 0.7,
             ),
-            child: FutureBuilder<List<Map<String, dynamic>>>(
-              future: _fetchActiveRentals(client.id),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (snapshot.hasError || !snapshot.hasData) {
-                  print('Error fetching active rentals: ${snapshot.error}');
-                  return const Text('Error loading active rentals');
-                }
-                final rentals = snapshot.data!;
-                if (rentals.isEmpty) {
-                  return const Text('No active rentals found');
-                }
-                return ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: rentals.length,
-                  itemBuilder: (context, index) {
-                    final rentalData = rentals[index];
-                    final rental = rentalData['rental'] as Rental;
-                    final itemName = rentalData['itemName'] as String;
-                    return ListTile(
-                      title: Text(itemName),
-                      subtitle: Text(
-                          'Qty: ${rental.quantity} | ${rental.startDate.day}/${rental.startDate.month} - ${rental.endDate.day}/${rental.endDate.month}'),
-                      trailing: Text(
-                        '\$${rental.totalAmount}',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-          actions: [
-            TextButton(
-              child: const Text('Close'),
-              onPressed: () {
-                print('Closing active rentals dialog');
-                Navigator.of(dialogContext).pop();
-              },
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  void _showEditClientDialog(BuildContext context, Client client) {
-    final nameController = TextEditingController(text: client.name);
-    final emailController = TextEditingController(text: client.email);
-    final phoneController = TextEditingController(text: client.phone);
-    final addressController = TextEditingController(text: client.address);
-
-    showDialog(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(15.0)),
-          title: const Text('Edit Client'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Full Name',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: emailController,
-                  decoration: const InputDecoration(
-                    labelText: 'Email',
-                    border: OutlineInputBorder(),
-                  ),
-                  keyboardType: TextInputType.emailAddress,
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: phoneController,
-                  decoration: const InputDecoration(
-                    labelText: 'Phone Number',
-                    border: OutlineInputBorder(),
-                  ),
-                  keyboardType: TextInputType.phone,
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: addressController,
-                  decoration: const InputDecoration(
-                    labelText: 'Address',
-                    border: OutlineInputBorder(),
-                  ),
-                  maxLines: 2,
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              child: const Text('Cancel'),
-              onPressed: () {
-                print('Cancel button pressed in edit client dialog');
-                Navigator.of(dialogContext).pop();
-              },
-            ),
-            TextButton(
-              child: Text('Update', style: TextStyle(color: Colors.blue[900])),
-              onPressed: () async {
-                print('Update button pressed in edit client dialog');
-                if (nameController.text.trim().isEmpty ||
-                    emailController.text.trim().isEmpty ||
-                    phoneController.text.trim().isEmpty ||
-                    addressController.text.trim().isEmpty) {
-                  print('Validation failed: empty fields');
-                  _showAnimatedSnackBar(
-                    SnackBar(
-                      content: const Text('Please fill all fields'),
-                      backgroundColor: Colors.red,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10)),
-                      behavior: SnackBarBehavior.floating,
-                      margin: const EdgeInsets.all(16),
-                      duration: const Duration(seconds: 2),
-                      elevation: 6.0,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Active rentals',
+                      style: Theme.of(sheetContext).textTheme.headlineSmall),
+                  const SizedBox(height: 2),
+                  Text(client.name,
+                      style: const TextStyle(color: AppColors.textMuted)),
+                  const SizedBox(height: 16),
+                  Flexible(
+                    child: FutureBuilder<List<Map<String, dynamic>>>(
+                      future: _fetchActiveRentals(client.id),
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState ==
+                            ConnectionState.waiting) {
+                          return const Padding(
+                            padding: EdgeInsets.all(32),
+                            child: Center(child: CircularProgressIndicator()),
+                          );
+                        }
+                        if (snapshot.hasError || !snapshot.hasData) {
+                          print(
+                              'Error fetching active rentals: ${snapshot.error}');
+                          return const Text('Couldn\'t load active rentals');
+                        }
+                        final rentals = snapshot.data!;
+                        if (rentals.isEmpty) {
+                          return const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 24),
+                            child: Text(
+                              'No active rentals right now.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: AppColors.textMuted),
+                            ),
+                          );
+                        }
+                        return ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: rentals.length,
+                          separatorBuilder: (_, __) => const Divider(),
+                          itemBuilder: (context, index) {
+                            final rentalData = rentals[index];
+                            final rental = rentalData['rental'] as Rental;
+                            final itemName = rentalData['itemName'] as String;
+                            final fmt = DateFormat('d MMM');
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          '$itemName  ×${rental.quantity}',
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w700),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${fmt.format(rental.startDate)} – ${fmt.format(rental.endDate)}',
+                                          style: const TextStyle(
+                                            color: AppColors.textMuted,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Text(
+                                    'GHC ${rental.totalAmount}',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      color: AppColors.ink,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        );
+                      },
                     ),
-                  );
-                  return;
-                }
-                await _updateClient(
-                  client,
-                  nameController.text.trim(),
-                  emailController.text.trim(),
-                  phoneController.text.trim(),
-                  addressController.text.trim(),
-                );
-                Navigator.of(dialogContext).pop();
-              },
+                  ),
+                ],
+              ),
             ),
-          ],
-        );
-      },
-    );
-  }
-
-  void _showDeleteConfirmDialog(BuildContext context, Client client) {
-    showDialog(
-      context: context,
-      builder: (BuildContext dialogContext) {
-        return AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(15.0)),
-          title: const Text('Delete Client'),
-          content: Text('Are you sure you want to delete ${client.name}?'),
-          actions: [
-            TextButton(
-              child: const Text('Cancel'),
-              onPressed: () {
-                print('Cancel button pressed in delete confirm dialog');
-                Navigator.of(dialogContext).pop();
-              },
-            ),
-            TextButton(
-              child: const Text('Delete', style: TextStyle(color: Colors.red)),
-              onPressed: () async {
-                print('Delete button pressed in delete confirm dialog');
-                Navigator.of(dialogContext).pop();
-                await _deleteClient(client);
-              },
-            ),
-          ],
+          ),
         );
       },
     );
@@ -568,238 +417,244 @@ class _ClientsScreenState extends State<ClientsScreen>
 
     if (user == null) {
       return Scaffold(
-        body: Center(
-          child: TextButton(
-            onPressed: () {
-              print('Navigating to login screen');
-              Navigator.pushNamed(context, '/login');
-            },
-            child: const Text('Please sign in to view clients'),
+        body: EmptyState(
+          icon: Icons.lock_outline_rounded,
+          title: 'You are signed out',
+          message: 'Sign in to view your clients.',
+          action: FilledButton(
+            onPressed: () => Navigator.pushNamed(context, '/login'),
+            child: const Text('Sign in'),
           ),
         ),
       );
     }
 
     return Scaffold(
-      key: _scaffoldMessengerKey,
-      backgroundColor: Colors.grey[50],
-      appBar: AppBar(
-        backgroundColor: Colors.blue.shade900,
-        title: const Text(
-          'Client Management',
-          style: TextStyle(
-            fontFamily: 'PlayfairDisplay',
-            fontSize: 24,
-            fontWeight: FontWeight.w700,
-            color: Colors.white,
-          ),
-        ),
-        centerTitle: true,
-      ),
-      floatingActionButton: FloatingActionButton(
-        backgroundColor: Colors.blue[900],
-        onPressed: () {
-          /*     print('Floating action button pressed to open add client dialog');
-          _showAddClientDialog(context); */
-        },
-        child: const Icon(Icons.person_add, color: Colors.white),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _showAddClientDialog(context),
+        icon: const Icon(Icons.person_add_alt_1_rounded),
+        label: const Text('Add client'),
         tooltip: 'Add New Client',
       ),
-      body: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('clients')
-            .where('userId', isEqualTo: user.uid)
-            .snapshots(),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snapshot.hasError) {
-            print('Firestore stream error: ${snapshot.error}');
-            return const Center(child: Text('Error loading clients'));
-          }
-          if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-            return const Center(child: Text('No clients found'));
-          }
+      body: SafeArea(
+        bottom: false,
+        child: StreamBuilder<QuerySnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('clients')
+              .where('userId', isEqualTo: user.uid)
+              .snapshots(),
+          builder: (context, snapshot) {
+            final header = PageHeader(
+              eyebrow: 'Clients',
+              title: 'People you rent to',
+              bottom: AppSearchField(
+                key: const ValueKey('searchClientTextField'),
+                controller: _searchController,
+                focusNode: _searchFocusNode,
+                hint: 'Search by name, email or phone',
+                onClear: () {
+                  _searchController.clear();
+                  _searchFocusNode.requestFocus();
+                  setState(() {
+                    _filteredClients = _allClients;
+                    _lastSearchQuery = '';
+                  });
+                },
+              ),
+            );
 
-          _allClients = snapshot.data!.docs
-              .map((doc) {
-                final data = doc.data() as Map<String, dynamic>;
-                data['id'] = doc.id;
-                try {
-                  return Client.fromMap(data);
-                } catch (e) {
-                  print('Error parsing Firestore client: $e, data: $data');
-                  return null;
-                }
-              })
-              .where((client) => client != null)
-              .cast<Client>()
-              .toList();
-
-          if (_searchController.text.isEmpty) {
-            _filteredClients = _allClients;
-          } else {
-            _onSearchChanged();
-          }
-
-          return Column(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 16.0, vertical: 12.0),
-                color: Colors.blue.shade900,
-                child: TextField(
-                  key: const ValueKey('searchClientTextField'),
-                  controller: _searchController,
-                  focusNode: _searchFocusNode,
-                  decoration: InputDecoration(
-                    hintText: 'Search clients...',
-                    hintStyle: TextStyle(color: Colors.grey[400]),
-                    prefixIcon: Icon(Icons.search, color: Colors.grey[400]),
-                    suffixIcon: _searchController.text.isNotEmpty
-                        ? IconButton(
-                            icon: Icon(Icons.clear, color: Colors.grey[400]),
-                            onPressed: () {
-                              _searchController.clear();
-                              _searchFocusNode.requestFocus();
-                              setState(() {
-                                _filteredClients = _allClients;
-                                _lastSearchQuery = '';
-                              });
-                              print(
-                                  'Cleared search, reset to ${_filteredClients.length} clients');
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: Colors.white,
-                    contentPadding: const EdgeInsets.symmetric(
-                        vertical: 15.0, horizontal: 20.0),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(30.0),
-                      borderSide: BorderSide.none,
-                    ),
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return Column(children: [
+                header,
+                const Expanded(
+                    child: Center(child: CircularProgressIndicator())),
+              ]);
+            }
+            if (snapshot.hasError) {
+              print('Firestore stream error: ${snapshot.error}');
+              return Column(children: [
+                header,
+                const Expanded(
+                  child: EmptyState(
+                    icon: Icons.cloud_off_rounded,
+                    title: 'Couldn\'t load clients',
+                    message: 'Check your connection and try again.',
                   ),
                 ),
-              ),
-              Container(
-                padding: const EdgeInsets.all(16.0),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _StatsCard(
-                        title: 'Total Clients',
-                        value: _allClients.length.toString(),
-                        icon: Icons.people,
-                        color: Colors.blue,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _StatsCard(
-                        title: 'Active Rentals',
-                        value: _allClients
-                            .fold(
-                                0, (sum, client) => sum + client.activeRentals)
-                            .toString(),
-                        icon: Icons.assignment,
-                        color: Colors.green,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: _filteredClients.isEmpty
-                    ? const Center(
-                        child: Text(
-                          'No clients found',
-                          style: TextStyle(fontSize: 16, color: Colors.grey),
-                        ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                        itemCount: _filteredClients.length,
-                        itemBuilder: (context, index) {
-                          final client = _filteredClients[index];
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 12.0),
-                            child: _ClientCard(
-                              client: client,
-                              onTap: () =>
-                                  _showClientDetailsDialog(context, client),
-                              onActiveRentalsTap: () =>
-                                  _showActiveRentalsDialog(context, client),
+              ]);
+            }
+
+            _allClients = (snapshot.data?.docs ?? [])
+                .map((doc) {
+                  final data = doc.data() as Map<String, dynamic>;
+                  data['id'] = doc.id;
+                  try {
+                    return Client.fromMap(data);
+                  } catch (e) {
+                    print('Error parsing Firestore client: $e, data: $data');
+                    return null;
+                  }
+                })
+                .where((client) => client != null)
+                .cast<Client>()
+                .toList();
+
+            if (_searchController.text.isEmpty) {
+              _filteredClients = _allClients;
+            } else {
+              _onSearchChanged();
+            }
+
+            final activeTotal =
+                _allClients.fold(0, (sum, c) => sum + c.activeRentals);
+
+            return Column(
+              children: [
+                header,
+                StatStrip(stats: [
+                  StatData('Clients', '${_allClients.length}',
+                      Icons.people_outline, Tone.ink),
+                  StatData('Active rentals', '$activeTotal',
+                      Icons.receipt_long_outlined, Tone.success),
+                ]),
+                Expanded(
+                  child: _allClients.isEmpty
+                      ? EmptyState(
+                          icon: Icons.people_outline_rounded,
+                          title: 'No clients yet',
+                          message:
+                              'Add a client before you book their first rental.',
+                          action: FilledButton.icon(
+                            onPressed: () => _showAddClientDialog(context),
+                            icon: const Icon(Icons.person_add_alt_1_rounded),
+                            label: const Text('Add a client'),
+                          ),
+                        )
+                      : _filteredClients.isEmpty
+                          ? const EmptyState(
+                              icon: Icons.search_off_rounded,
+                              title: 'No matches',
+                              message: 'Try a different name or number.',
+                            )
+                          : ListView.separated(
+                              padding:
+                                  const EdgeInsets.fromLTRB(20, 8, 20, 100),
+                              itemCount: _filteredClients.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: 10),
+                              itemBuilder: (context, index) {
+                                final client = _filteredClients[index];
+                                return _ClientCard(
+                                  client: client,
+                                  onTap: () =>
+                                      _showClientDetailsDialog(context, client),
+                                  onActiveRentalsTap: () =>
+                                      _showActiveRentalsDialog(context, client),
+                                );
+                              },
                             ),
-                          );
-                        },
-                      ),
-              ),
-            ],
-          );
-        },
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
 
-  void _showClientDetailsDialog(BuildContext context, Client client) {
-    print('Opening client details dialog for: ${client.name}');
+  List<Widget> _clientFields({
+    required TextEditingController name,
+    required TextEditingController email,
+    required TextEditingController phone,
+    required TextEditingController address,
+  }) =>
+      [
+        TextField(
+          controller: name,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(
+            labelText: 'Full name',
+            prefixIcon: Icon(Icons.person_outline_rounded),
+          ),
+        ),
+        TextField(
+          controller: email,
+          decoration: const InputDecoration(
+            labelText: 'Email',
+            prefixIcon: Icon(Icons.alternate_email_rounded),
+          ),
+          keyboardType: TextInputType.emailAddress,
+        ),
+        TextField(
+          controller: phone,
+          decoration: const InputDecoration(
+            labelText: 'Phone number',
+            prefixIcon: Icon(Icons.phone_outlined),
+          ),
+          keyboardType: TextInputType.phone,
+        ),
+        TextField(
+          controller: address,
+          decoration: const InputDecoration(
+            labelText: 'Address',
+            prefixIcon: Icon(Icons.place_outlined),
+          ),
+          maxLines: 2,
+          minLines: 1,
+        ),
+      ];
+
+  void _showAddClientDialog(BuildContext context) {
+    final nameController = TextEditingController();
+    final emailController = TextEditingController();
+    final phoneController = TextEditingController();
+    final addressController = TextEditingController();
+
     showDialog(
       context: context,
       builder: (BuildContext dialogContext) {
         return AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(15.0)),
-          title: Text(client.name),
-          content: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(dialogContext).size.height * 0.6,
-              maxWidth: MediaQuery.of(dialogContext).size.width * 0.8,
-            ),
+          title: const Text('New client'),
+          content: SizedBox(
+            width: 420,
             child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Email: ${client.email}'),
-                  const SizedBox(height: 8),
-                  Text('Phone: ${client.phone}'),
-                  const SizedBox(height: 8),
-                  Text('Address: ${client.address}'),
-                  const SizedBox(height: 8),
-                  Text('Total Rentals: ${client.totalRentals}'),
-                  const SizedBox(height: 8),
-                  Text('Active Rentals: ${client.activeRentals}'),
-                  const SizedBox(height: 8),
-                  Text(
-                      'Member Since: ${client.joinDate.day}/${client.joinDate.month}/${client.joinDate.year}'),
-                ],
+              child: FieldStack(
+                children: _clientFields(
+                  name: nameController,
+                  email: emailController,
+                  phone: phoneController,
+                  address: addressController,
+                ),
               ),
             ),
           ),
           actions: [
             TextButton(
-              child: const Text('Edit', style: TextStyle(color: Colors.blue)),
-              onPressed: () {
-                print('Edit button pressed for: ${client.name}');
-                Navigator.of(dialogContext).pop();
-                _showEditClientDialog(context, client);
-              },
+              child: const Text('Cancel'),
+              onPressed: () => Navigator.of(dialogContext).pop(),
             ),
-            TextButton(
-              child: const Text('Delete', style: TextStyle(color: Colors.red)),
-              onPressed: () {
-                print('Delete button pressed for: ${client.name}');
-                Navigator.of(dialogContext).pop();
-                _showDeleteConfirmDialog(context, client);
-              },
-            ),
-            TextButton(
-              child: const Text('Close'),
-              onPressed: () {
-                print('Closing client details dialog');
-                Navigator.of(dialogContext).pop();
+            FilledButton(
+              child: const Text('Add client'),
+              onPressed: () async {
+                if (nameController.text.trim().isEmpty ||
+                    emailController.text.trim().isEmpty ||
+                    phoneController.text.trim().isEmpty ||
+                    addressController.text.trim().isEmpty) {
+                  _showAnimatedSnackBar(
+                    const SnackBar(
+                      content: Text('Please fill all fields'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                  return;
+                }
+                await _addClient(
+                  nameController.text.trim(),
+                  emailController.text.trim(),
+                  phoneController.text.trim(),
+                  addressController.text.trim(),
+                );
+                if (dialogContext.mounted) Navigator.of(dialogContext).pop();
               },
             ),
           ],
@@ -807,50 +662,162 @@ class _ClientsScreenState extends State<ClientsScreen>
       },
     );
   }
-}
 
-class _StatsCard extends StatelessWidget {
-  final String title;
-  final String value;
-  final IconData icon;
-  final Color color;
+  void _showClientDetailsDialog(BuildContext context, Client client) {
+    final nameController = TextEditingController(text: client.name);
+    final emailController = TextEditingController(text: client.email);
+    final phoneController = TextEditingController(text: client.phone);
+    final addressController = TextEditingController(text: client.address);
+    final pageContext = this.context;
 
-  const _StatsCard({
-    required this.title,
-    required this.value,
-    required this.icon,
-    required this.color,
-  });
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (BuildContext sheetContext) {
+        return Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
+          ),
+          child: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      InitialsAvatar(name: client.name, size: 56),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              client.name,
+                              style: Theme.of(sheetContext)
+                                  .textTheme
+                                  .headlineSmall,
+                            ),
+                            Text(
+                              'Client since ${DateFormat('d MMM yyyy').format(client.joinDate)}',
+                              style:
+                                  const TextStyle(color: AppColors.textMuted),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: StatTile(
+                          data: StatData('Total rentals',
+                              '${client.totalRentals}', Icons.history, Tone.ink),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: StatTile(
+                          data: StatData(
+                              'Active',
+                              '${client.activeRentals}',
+                              Icons.receipt_long_outlined,
+                              Tone.success),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  const SectionLabel('Contact details'),
+                  FieldStack(
+                    children: _clientFields(
+                      name: nameController,
+                      email: emailController,
+                      phone: phoneController,
+                      address: addressController,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.danger,
+                          ),
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          label: const Text('Delete'),
+                          onPressed: () async {
+                            Navigator.of(sheetContext).pop();
+                            final confirm = await showDialog<bool>(
+                              context: pageContext,
+                              builder: (BuildContext c) => AlertDialog(
+                                title: Text('Delete ${client.name}?'),
+                                content: const Text(
+                                    'Clients with active rentals can\'t be deleted.'),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.of(c).pop(false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  FilledButton(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: AppColors.danger,
+                                    ),
+                                    onPressed: () => Navigator.of(c).pop(true),
+                                    child: const Text('Delete'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirm == true) {
+                              await _deleteClient(client.id);
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ElevatedButton(
+                          child: const Text('Save'),
+                          onPressed: () async {
+                            if (nameController.text.trim().isEmpty ||
+                                emailController.text.trim().isEmpty ||
+                                phoneController.text.trim().isEmpty ||
+                                addressController.text.trim().isEmpty) {
+                              _showAnimatedSnackBar(
+                                const SnackBar(
+                                  content: Text('Please fill all fields'),
+                                  backgroundColor: Colors.red,
+                                ),
+                              );
+                              return;
+                            }
 
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          children: [
-            Icon(icon, color: color, size: 24),
-            const SizedBox(height: 8),
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                color: color,
+                            final updatedClient = client.copyWith(
+                              name: nameController.text.trim(),
+                              email: emailController.text.trim(),
+                              phone: phoneController.text.trim(),
+                              address: addressController.text.trim(),
+                            );
+
+                            await _editClient(updatedClient);
+                            if (sheetContext.mounted) {
+                              Navigator.of(sheetContext).pop();
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
-            Text(
-              title,
-              style: const TextStyle(
-                fontSize: 12,
-                color: Colors.grey,
-              ),
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -868,105 +835,74 @@ class _ClientCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    final hasActive = client.activeRentals > 0;
+    return SurfaceCard(
       onTap: onTap,
-      child: Card(
-        elevation: 6,
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(15.0)),
-        child: Container(
-          padding: const EdgeInsets.all(16.0),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(15.0),
-            color: Colors.white,
-          ),
-          child: Row(
-            children: [
-              CircleAvatar(
-                radius: 30,
-                backgroundColor: Colors.blue[900],
-                child: Text(
-                  client.name.isNotEmpty
-                      ? client.name
-                          .split(' ')
-                          .map((n) => n.isNotEmpty ? n[0] : '')
-                          .take(2)
-                          .join()
-                      : 'C',
+      padding: const EdgeInsets.fromLTRB(14, 14, 10, 14),
+      child: Row(
+        children: [
+          InitialsAvatar(name: client.name),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  client.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      client.name.isNotEmpty ? client.name : 'Unknown Client',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black87,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      client.email.isNotEmpty ? client.email : 'No email',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        color: Colors.grey,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      client.phone.isNotEmpty ? client.phone : 'No phone',
-                      style: const TextStyle(
-                        fontSize: 14,
-                        color: Colors.grey,
-                      ),
-                    ),
-                  ],
+                const SizedBox(height: 3),
+                Text(
+                  client.phone,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+                Text(
+                  client.email,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(99),
+                onTap: hasActive ? onActiveRentalsTap : null,
+                child: StatusPill(
+                  label: '${client.activeRentals} active',
+                  tone: hasActive ? Tone.success : Tone.neutral,
+                  icon: hasActive ? Icons.chevron_right_rounded : null,
                 ),
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  GestureDetector(
-                    onTap: client.activeRentals > 0 ? onActiveRentalsTap : null,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: client.activeRentals > 0
-                            ? Colors.green
-                            : Colors.grey,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        '${client.activeRentals} Active',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${client.totalRentals} Total',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Colors.grey,
-                    ),
-                  ),
-                ],
+              const SizedBox(height: 6),
+              Text(
+                '${client.totalRentals} total',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textFaint,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ],
           ),
-        ),
+        ],
       ),
     );
   }

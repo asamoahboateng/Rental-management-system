@@ -1,8 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:rental_system/modals/profile.dart';
 import 'package:rental_system/screens/login_screen.dart';
+import 'package:rental_system/theme/app_theme.dart';
+import 'package:rental_system/utils/snackbar.dart';
+import 'package:rental_system/widgets/ui.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -13,62 +17,9 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen>
     with TickerProviderStateMixin {
-  final GlobalKey<ScaffoldMessengerState> _scaffoldMessengerKey =
-      GlobalKey<ScaffoldMessengerState>();
-
   void _showAnimatedSnackBar(String message, {bool isError = false}) {
-    print('Showing animated snackbar: $message');
-    final controller = AnimationController(
-      duration: const Duration(milliseconds: 300),
-      vsync: this,
-    );
-    final animation = Tween<Offset>(
-      begin: const Offset(0, 1),
-      end: Offset.zero,
-    ).animate(CurvedAnimation(
-      parent: controller,
-      curve: Curves.easeOutCubic,
-    ));
-
-    final snackBarKey = GlobalKey();
-    final snackBarWidget = SlideTransition(
-      position: animation,
-      child: Container(
-        key: snackBarKey,
-        child: SnackBar(
-          content: Text(message),
-          backgroundColor: isError ? Colors.red : Colors.green,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          behavior: SnackBarBehavior.floating,
-          margin: const EdgeInsets.all(16),
-          duration: const Duration(seconds: 2),
-          elevation: 6.0,
-        ),
-      ),
-    );
-
-    _scaffoldMessengerKey.currentState?.showSnackBar(
-      SnackBar(
-        content: snackBarWidget,
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-        margin: EdgeInsets.zero,
-        padding: EdgeInsets.zero,
-      ),
-    );
-
-    controller.forward().then((_) {
-      print('Snackbar animation completed');
-      Future.delayed(const Duration(seconds: 2), () {
-        controller.reverse().then((_) {
-          print('Snackbar dismissed');
-          controller.dispose();
-        });
-      });
-    });
+    if (!mounted) return;
+    AppToast.show(context, message, isError: isError);
   }
 
   Future<void> _updateProfile(String name, String? profileImageUrl) async {
@@ -190,8 +141,6 @@ class _ProfileScreenState extends State<ProfileScreen>
       context: context,
       builder: (context) {
         return AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(15.0)),
           title: const Text('Edit Profile'),
           content: SingleChildScrollView(
             child: Column(
@@ -201,7 +150,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                   controller: nameController,
                   decoration: const InputDecoration(
                     labelText: 'Name',
-                    border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -209,7 +157,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                   controller: imageUrlController,
                   decoration: const InputDecoration(
                     labelText: 'Profile Image URL (Optional)',
-                    border: OutlineInputBorder(),
                   ),
                 ),
               ],
@@ -234,7 +181,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                 );
                 Navigator.of(context).pop();
               },
-              child: Text('Save', style: TextStyle(color: Colors.blue[900])),
+              child: const Text('Save'),
             ),
           ],
         );
@@ -248,314 +195,258 @@ class _ProfileScreenState extends State<ProfileScreen>
 
     if (user == null) {
       return Scaffold(
-        body: Center(
-          child: TextButton(
+        body: EmptyState(
+          icon: Icons.lock_outline_rounded,
+          title: 'You are signed out',
+          message: 'Sign in to view your profile.',
+          action: FilledButton(
             onPressed: () {
-              print('Navigating to login screen');
               Navigator.pushReplacement(
                 context,
                 MaterialPageRoute(builder: (_) => const LoginScreen()),
               );
             },
-            child: const Text('Please sign in to view profile'),
+            child: const Text('Sign in'),
           ),
         ),
       );
     }
 
     return Scaffold(
-      key: _scaffoldMessengerKey,
-      backgroundColor: Colors.grey[50],
-      appBar: AppBar(
-        backgroundColor: Colors.blue.shade900,
-        title: const Text(
-          'Profile & Settings',
-          style: TextStyle(
-            fontFamily: 'PlayfairDisplay',
-            fontSize: 24,
-            fontWeight: FontWeight.w700,
-            color: Colors.white,
-          ),
-        ),
-        centerTitle: true,
-        actions: [
-          /*   IconButton(
-            icon: const Icon(Icons.edit, color: Colors.white),
-            onPressed: () async {
-              final userProfileDoc = await FirebaseFirestore.instance
-                  .collection('users')
-                  .doc(user.uid)
-                  .get();
-              final userProfile = userProfileDoc.exists
-                  ? UserProfile.fromMap(userProfileDoc.data()!)
-                  : UserProfile(
-                      uid: user.uid,
-                      name: user.displayName ?? 'User',
-                      email: user.email ?? '',
-                    );
-              _showEditProfileDialog(userProfile);
-            },
-          ), */
-        ],
-      ),
-      body: StreamBuilder<DocumentSnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('users')
-            .doc(user.uid)
-            .snapshots(),
-        builder: (context, userSnapshot) {
-          if (userSnapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (userSnapshot.hasError) {
-            print('Error in userSnapshot: ${userSnapshot.error}');
-            return const Center(child: Text('Error loading profile'));
-          }
+      body: SafeArea(
+        bottom: false,
+        child: StreamBuilder<DocumentSnapshot>(
+          stream: FirebaseFirestore.instance
+              .collection('users')
+              .doc(user.uid)
+              .snapshots(),
+          builder: (context, userSnapshot) {
+            if (userSnapshot.connectionState == ConnectionState.waiting) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (userSnapshot.hasError) {
+              print('Error in userSnapshot: ${userSnapshot.error}');
+              return const EmptyState(
+                icon: Icons.cloud_off_rounded,
+                title: 'Couldn\'t load your profile',
+                message: 'Check your connection and try again.',
+              );
+            }
 
-          UserProfile userProfile;
-          if (userSnapshot.hasData && userSnapshot.data!.exists) {
-            try {
-              userProfile = UserProfile.fromMap(
-                  userSnapshot.data!.data()! as Map<String, dynamic>);
-              print('User profile loaded: ${userProfile.toMap()}');
-            } catch (e) {
-              print(
-                  'Error parsing user profile: $e, data: ${userSnapshot.data!.data()}');
+            UserProfile userProfile;
+            if (userSnapshot.hasData && userSnapshot.data!.exists) {
+              try {
+                userProfile = UserProfile.fromMap(
+                    userSnapshot.data!.data()! as Map<String, dynamic>);
+              } catch (e) {
+                print(
+                    'Error parsing user profile: $e, data: ${userSnapshot.data!.data()}');
+                userProfile = UserProfile(
+                  uid: user.uid,
+                  name: user.displayName ?? 'User',
+                  email: user.email ?? 'No email',
+                );
+              }
+            } else {
               userProfile = UserProfile(
                 uid: user.uid,
                 name: user.displayName ?? 'User',
                 email: user.email ?? 'No email',
               );
+              // Create the user profile document if it is missing
+              FirebaseFirestore.instance
+                  .collection('users')
+                  .doc(user.uid)
+                  .set(userProfile.toMap())
+                  .then((_) =>
+                      print('Created default user profile for ${user.uid}'))
+                  .catchError(
+                      (e) => print('Error creating default user profile: $e'));
             }
-          } else {
-            print('No user profile document found, using default values');
-            userProfile = UserProfile(
-              uid: user.uid,
-              name: user.displayName ?? 'User',
-              email: user.email ?? 'No email',
-            );
-            // Optionally, create the user profile document
-            FirebaseFirestore.instance
-                .collection('users')
-                .doc(user.uid)
-                .set(userProfile.toMap())
-                .then((_) =>
-                    print('Created default user profile for ${user.uid}'))
-                .catchError(
-                    (e) => print('Error creating default user profile: $e'));
-          }
 
-          return FutureBuilder<Map<String, dynamic>>(
-            future: _fetchBusinessStats(),
-            builder: (context, statsSnapshot) {
-              if (statsSnapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              if (statsSnapshot.hasError) {
-                print('Error in statsSnapshot: ${statsSnapshot.error}');
-                return const Center(child: Text('Error loading stats'));
-              }
+            final displayName =
+                userProfile.name.isNotEmpty ? userProfile.name : 'User';
 
-              final stats = statsSnapshot.data ??
-                  {
-                    'totalRevenue': 0.0,
-                    'activeRentals': 0,
-                    'totalClients': 0,
-                    'inventoryItems': 0,
-                  };
-
-              return SingleChildScrollView(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  children: [
-                    // Profile Card
-                    Card(
-                      elevation: 6,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(15.0),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(20.0),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            CircleAvatar(
-                              radius: 50,
-                              backgroundColor: Colors.blue[900],
-                              backgroundImage: userProfile.profileImageUrl !=
-                                          null &&
-                                      userProfile.profileImageUrl!.isNotEmpty
-                                  ? NetworkImage(userProfile.profileImageUrl!)
-                                  : null,
-                              child: userProfile.profileImageUrl == null ||
-                                      userProfile.profileImageUrl!.isEmpty
-                                  ? Text(
-                                      userProfile.name.isNotEmpty
-                                          ? userProfile.name
-                                              .split(' ')
-                                              .map((n) =>
-                                                  n.isNotEmpty ? n[0] : '')
-                                              .take(2)
-                                              .join()
-                                          : 'U',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 32,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    )
-                                  : null,
-                            ),
-                            const SizedBox(height: 16),
-                            Text(
-                              userProfile.name.isNotEmpty
-                                  ? userProfile.name
-                                  : 'User',
-                              style: const TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.black87,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              userProfile.email.isNotEmpty
-                                  ? userProfile.email
-                                  : 'No email',
-                              style: const TextStyle(
-                                fontSize: 14,
-                                color: Colors.grey,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    // Business Stats
-                    Card(
-                      elevation: 6,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(15.0)),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16.0),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Business Overview for this Month',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.black87,
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: _StatItem(
-                                    title: 'Total Revenue for this month',
-                                    value:
-                                        'GHC ${stats['totalRevenue'].toStringAsFixed(2)}',
-                                    icon: Icons.attach_money,
-                                    color: Colors.green,
-                                  ),
-                                ),
-                                Expanded(
-                                  child: _StatItem(
-                                    title: 'Active Rentals',
-                                    value: stats['activeRentals'].toString(),
-                                    icon: Icons.assignment,
-                                    color: Colors.blue,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: _StatItem(
-                                    title: 'Total Clients',
-                                    value: stats['totalClients'].toString(),
-                                    icon: Icons.people,
-                                    color: Colors.orange,
-                                  ),
-                                ),
-                                Expanded(
-                                  child: _StatItem(
-                                    title: 'Inventory Items',
-                                    value: stats['inventoryItems'].toString(),
-                                    icon: Icons.inventory,
-                                    color: Colors.purple,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    // Settings Options
-                    Card(
-                      elevation: 6,
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(15.0)),
-                      child: Column(
+            return ListView(
+              padding: const EdgeInsets.only(bottom: 32),
+              children: [
+                const PageHeader(eyebrow: 'Account', title: 'Profile'),
+                const SizedBox(height: 20),
+                // Identity
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Row(
                         children: [
-                          _SettingsItem(
-                            icon: Icons.lock,
-                            title: 'Change Password',
-                            subtitle: 'Update your account password',
-                            onTap: () {
-                              _showChangePasswordDialog();
-                            },
+                          InitialsAvatar(
+                            name: displayName,
+                            imageUrl: userProfile.profileImageUrl,
+                            size: 64,
                           ),
-                          const Divider(height: 1),
-                          _SettingsItem(
-                            icon: Icons.info,
-                            title: 'About',
-                            subtitle: 'App version and information',
-                            onTap: () {
-                              _showAboutDialog(context);
-                            },
+                          const SizedBox(width: 16),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  displayName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style:
+                                      Theme.of(context).textTheme.titleLarge,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  userProfile.email.isNotEmpty
+                                      ? userProfile.email
+                                      : 'No email',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      color: AppColors.textMuted),
+                                ),
+                              ],
+                            ),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 20),
-                    // Logout Button
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        onPressed: () {
-                          _showLogoutDialog(context);
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.red,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        child: const Text(
-                          'Logout',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                // Business stats
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: SectionLabel(
+                    'This month',
+                    trailing: Text(
+                      DateFormat('MMMM yyyy').format(DateTime.now()),
+                      style: const TextStyle(
+                        color: AppColors.textFaint,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              );
-            },
-          );
-        },
+                FutureBuilder<Map<String, dynamic>>(
+                  future: _fetchBusinessStats(),
+                  builder: (context, statsSnapshot) {
+                    if (statsSnapshot.connectionState ==
+                        ConnectionState.waiting) {
+                      return const Padding(
+                        padding: EdgeInsets.all(32),
+                        child: Center(child: CircularProgressIndicator()),
+                      );
+                    }
+                    if (statsSnapshot.hasError) {
+                      print('Error in statsSnapshot: ${statsSnapshot.error}');
+                      return const Padding(
+                        padding: EdgeInsets.all(20),
+                        child: Text('Couldn\'t load stats'),
+                      );
+                    }
+                    final stats = statsSnapshot.data ??
+                        {
+                          'totalRevenue': 0.0,
+                          'activeRentals': 0,
+                          'totalClients': 0,
+                          'inventoryItems': 0,
+                        };
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: Column(
+                        children: [
+                          _RevenueCard(
+                            amount: (stats['totalRevenue'] as num).toDouble(),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: StatTile(
+                                  data: StatData(
+                                      'Active rentals',
+                                      '${stats['activeRentals']}',
+                                      Icons.receipt_long_outlined,
+                                      Tone.success),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: StatTile(
+                                  data: StatData(
+                                      'Clients',
+                                      '${stats['totalClients']}',
+                                      Icons.people_outline,
+                                      Tone.info),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: StatTile(
+                                  data: StatData(
+                                      'Items',
+                                      '${stats['inventoryItems']}',
+                                      Icons.inventory_2_outlined,
+                                      Tone.accent),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 24),
+                // Settings
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 20),
+                  child: SectionLabel('Settings'),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        _SettingsItem(
+                          icon: Icons.lock_outline_rounded,
+                          title: 'Change password',
+                          subtitle: 'Update your account password',
+                          onTap: _showChangePasswordDialog,
+                        ),
+                        const Divider(indent: 64),
+                        _SettingsItem(
+                          icon: Icons.info_outline_rounded,
+                          title: 'About',
+                          subtitle: 'App version and information',
+                          onTap: () => _showAboutDialog(context),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: OutlinedButton.icon(
+                    onPressed: () => _showLogoutDialog(context),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.danger,
+                      backgroundColor: AppColors.surface,
+                    ),
+                    icon: const Icon(Icons.logout_rounded),
+                    label: const Text('Log out'),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -569,8 +460,6 @@ class _ProfileScreenState extends State<ProfileScreen>
       context: context,
       builder: (BuildContext context) {
         return AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(15.0)),
           title: const Text('Change Password'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -579,7 +468,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                 controller: currentPasswordController,
                 decoration: const InputDecoration(
                   labelText: 'Current Password',
-                  border: OutlineInputBorder(),
                 ),
                 obscureText: true,
               ),
@@ -588,7 +476,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                 controller: newPasswordController,
                 decoration: const InputDecoration(
                   labelText: 'New Password',
-                  border: OutlineInputBorder(),
                 ),
                 obscureText: true,
               ),
@@ -597,7 +484,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                 controller: confirmPasswordController,
                 decoration: const InputDecoration(
                   labelText: 'Confirm New Password',
-                  border: OutlineInputBorder(),
                 ),
                 obscureText: true,
               ),
@@ -608,8 +494,8 @@ class _ProfileScreenState extends State<ProfileScreen>
               child: const Text('Cancel'),
               onPressed: () => Navigator.of(context).pop(),
             ),
-            TextButton(
-              child: Text('Change', style: TextStyle(color: Colors.blue[900])),
+            FilledButton(
+              child: const Text('Change'),
               onPressed: () async {
                 if (newPasswordController.text !=
                     confirmPasswordController.text) {
@@ -641,8 +527,6 @@ class _ProfileScreenState extends State<ProfileScreen>
       context: context,
       builder: (BuildContext context) {
         return AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(15.0)),
           title: const Text('About Rental Manager'),
           content: const Column(
             mainAxisSize: MainAxisSize.min,
@@ -672,8 +556,6 @@ class _ProfileScreenState extends State<ProfileScreen>
       context: context,
       builder: (BuildContext context) {
         return AlertDialog(
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(15.0)),
           title: const Text('Logout'),
           content: const Text('Are you sure you want to logout?'),
           actions: [
@@ -682,7 +564,8 @@ class _ProfileScreenState extends State<ProfileScreen>
               onPressed: () => Navigator.of(context).pop(),
             ),
             TextButton(
-              child: const Text('Logout', style: TextStyle(color: Colors.red)),
+              style: dangerTextButton,
+              child: const Text('Log out'),
               onPressed: () async {
                 try {
                   await FirebaseAuth.instance.signOut();
@@ -705,42 +588,66 @@ class _ProfileScreenState extends State<ProfileScreen>
   }
 }
 
-class _StatItem extends StatelessWidget {
-  final String title;
-  final String value;
-  final IconData icon;
-  final Color color;
-
-  const _StatItem({
-    required this.title,
-    required this.value,
-    required this.icon,
-    required this.color,
-  });
+class _RevenueCard extends StatelessWidget {
+  final double amount;
+  const _RevenueCard({required this.amount});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(12.0),
-      child: Column(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: AppColors.ink,
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+      ),
+      child: Stack(
         children: [
-          Icon(icon, color: color, size: 24),
-          const SizedBox(height: 8),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: color,
+          Positioned(
+            right: -10,
+            top: -10,
+            child: Icon(
+              Icons.payments_outlined,
+              size: 96,
+              color: Colors.white.withValues(alpha: 0.07),
             ),
           ),
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 12,
-              color: Colors.grey,
-            ),
-            textAlign: TextAlign.center,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Revenue from completed rentals',
+                style: TextStyle(
+                  color: Colors.white70,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  const Text(
+                    'GHC ',
+                    style: TextStyle(
+                      color: AppColors.saffron,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    NumberFormat('#,##0.00').format(amount),
+                    style: const TextStyle(
+                      fontFamily: AppFonts.display,
+                      color: Colors.white,
+                      fontSize: 34,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -1,
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ],
       ),
@@ -764,15 +671,21 @@ class _SettingsItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: Icon(icon, color: Colors.blue[900]),
-      title: Text(
-        title,
-        style: const TextStyle(
-          fontWeight: FontWeight.w600,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      leading: Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          color: AppColors.inkTint,
+          borderRadius: BorderRadius.circular(AppRadius.sm),
         ),
+        child: Icon(icon, size: 20, color: AppColors.ink),
       ),
-      subtitle: Text(subtitle),
-      trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
+      subtitle: Text(subtitle,
+          style: const TextStyle(color: AppColors.textMuted, fontSize: 13)),
+      trailing: const Icon(Icons.chevron_right_rounded,
+          color: AppColors.textFaint),
       onTap: onTap,
     );
   }
